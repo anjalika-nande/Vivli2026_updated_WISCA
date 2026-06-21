@@ -2,5 +2,7 @@
 This repository contains R code used for analysis in the project titled 'Beyond conventional WISCA: a hierarchical Bayesian framework for personalised and regionally localised empiric antibiotic prescribing' for the 2026 Vivli data challenge. <br>
 Team members: Anjalika Nande, Xiaoxiao Ling, Nicolas Armijo Escalona, Esther van Kleef, Koen Pouwels <br>
 
-## File structure
-ADD
+## Repo structure
+Analysis files and code are divided into the following folders: <br>
+1. DataProcessing - contains all the code used for data cleaning along with corresponding input and output files. See folder README for details on the file structure.
+2. Inference - (ADD once it is created)
