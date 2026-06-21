@@ -1,0 +1,13 @@
+"species","total","male_le60_icu","male_le60_nonicu","male_61plus_icu","male_61plus_nonicu","female_le60_icu","female_le60_nonicu","female_61plus_icu","female_61plus_nonicu"
+"Acinetobacter baumannii",2,0,0,0,0,0,2,0,0
+"Enterobacter cloacae",1,0,0,0,0,0,0,0,0
+"Enterococcus faecalis",1,0,0,0,0,1,0,0,0
+"Escherichia coli",2,0,0,0,0,0,1,0,1
+"Klebsiella pneumoniae",3,0,1,0,0,0,0,0,1
+"Proteus mirabilis",2,0,2,0,0,0,0,0,0
+"Pseudomonas aeruginosa",4,0,1,1,0,0,0,0,1
+"Serratia marcescens",1,0,0,0,0,0,1,0,0
+"Serratia spp",1,0,1,0,0,0,0,0,0
+"Staphylococcus haemolyticus",4,0,3,0,0,0,1,0,0
+"Staphylococcus hominis",2,0,0,0,0,0,0,0,0
+"Staphylococcus spp",3,0,1,0,0,0,2,0,0

@@ -1,0 +1,17 @@
+"species","Total","Male","Female","<=60","61+","ICU","non-ICU"
+"Acinetobacter baumannii",6,4,2,2,4,6,0
+"Acinetobacter spp",2,1,1,1,1,2,0
+"Enterobacter hormaechi",2,1,1,2,0,0,2
+"Enterobacter roggenkampii",1,0,1,1,0,1,0
+"Escherichia coli",8,5,3,4,4,6,2
+"Klebsiella aerogenes",1,1,0,1,0,1,0
+"Klebsiella oxytoca",1,0,1,1,0,1,0
+"Klebsiella pneumoniae",8,3,5,6,2,5,3
+"Klebsiella spp",1,1,0,1,0,0,1
+"Providencia stuartii",1,0,1,1,0,1,0
+"Pseudomonas aeruginosa",8,2,6,5,3,6,2
+"Serratia marcescens",3,1,2,1,2,2,1
+"Staphylococcus aureus",8,1,7,8,0,2,6
+"Staphylococcus epidermidis",1,0,1,1,0,1,0
+"Streptococcus agalactiae",3,2,1,2,1,1,2
+"Streptococcus dysgalactiae",1,0,1,1,0,0,1

@@ -1,0 +1,17 @@
+"species","total","male_le60_icu","male_le60_nonicu","male_61plus_icu","male_61plus_nonicu","female_le60_icu","female_le60_nonicu","female_61plus_icu","female_61plus_nonicu"
+"Acinetobacter baumannii",6,1,0,3,0,1,0,1,0
+"Acinetobacter spp",2,0,0,1,0,1,0,0,0
+"Enterobacter hormaechi",2,0,1,0,0,0,1,0,0
+"Enterobacter roggenkampii",1,0,0,0,0,1,0,0,0
+"Escherichia coli",8,2,0,2,1,1,1,1,0
+"Klebsiella aerogenes",1,1,0,0,0,0,0,0,0
+"Klebsiella oxytoca",1,0,0,0,0,1,0,0,0
+"Klebsiella pneumoniae",8,1,1,1,0,2,2,1,0
+"Klebsiella spp",1,0,1,0,0,0,0,0,0
+"Providencia stuartii",1,0,0,0,0,1,0,0,0
+"Pseudomonas aeruginosa",8,1,0,1,0,3,1,1,1
+"Serratia marcescens",3,0,1,0,0,0,0,2,0
+"Staphylococcus aureus",8,0,1,0,0,2,5,0,0
+"Staphylococcus epidermidis",1,0,0,0,0,1,0,0,0
+"Streptococcus agalactiae",3,0,1,1,0,0,1,0,0
+"Streptococcus dysgalactiae",1,0,0,0,0,0,1,0,0

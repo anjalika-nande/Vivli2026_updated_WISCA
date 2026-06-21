@@ -1,0 +1,13 @@
+"species","Total","Male","Female","<=60","61+","ICU","non-ICU"
+"Acinetobacter baumannii",2,0,2,2,0,0,2
+"Enterobacter cloacae",1,0,0,1,0,0,1
+"Enterococcus faecalis",1,0,1,1,0,1,0
+"Escherichia coli",2,0,2,1,1,0,2
+"Klebsiella pneumoniae",3,1,1,2,1,0,3
+"Proteus mirabilis",2,2,0,2,0,0,2
+"Pseudomonas aeruginosa",4,2,1,2,2,1,3
+"Serratia marcescens",1,0,1,1,0,0,1
+"Serratia spp",1,1,0,1,0,0,1
+"Staphylococcus haemolyticus",4,3,1,4,0,0,4
+"Staphylococcus hominis",2,0,0,2,0,0,2
+"Staphylococcus spp",3,1,2,3,0,0,3
