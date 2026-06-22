@@ -33,10 +33,10 @@ library(wbstats)
 plan(multisession)
 
 # Setting working directory and file paths
-setwd("/Users/anjalikanande/Work_Oxford/Vivli_2026")
+setwd("/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA")
 
-input_path <- "/Users/anjalikanande/Work_Oxford/Vivli_2026/DataProcessing/InputData"
-output_path <- "/Users/anjalikanande/Work_Oxford/Vivli_2026/DataProcessing/Outputs/India"
+input_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/DataProcessing/InputData"
+output_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/DataProcessing/Outputs/India"
 
 dir.create(output_path, recursive = TRUE, showWarnings = FALSE)
 
@@ -127,6 +127,19 @@ species_counts <- df_india_2023 %>%
   ) %>%
   mutate(
     label = scales::percent(perc, accuracy = 0.1)
+  )
+
+### Adding gram positive/negative info
+species_counts <- species_counts %>%
+  mutate(gramstain_amr = mo_gramstain(species))
+
+### Counting the number of gram-positive and negative isolates for species with < 5 isolates.
+gram_isolate_counts <- species_counts %>%
+  filter(n < 5) %>%
+  group_by(gramstain_amr) %>%
+  summarise(
+    total_isolates = sum(n),
+    .groups = "drop"
   )
 
 ### All species
