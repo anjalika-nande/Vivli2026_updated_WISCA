@@ -36,9 +36,14 @@ plan(multisession)
 setwd("/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA")
 
 input_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/DataProcessing/InputData"
-output_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/DataProcessing/Outputs/India"
 
+## Outputs for data processing
+output_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/DataProcessing/Outputs/India"
 dir.create(output_path, recursive = TRUE, showWarnings = FALSE)
+
+## Outputs for inference inputs
+output_path_inf <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/Inference/InputData/India"
+dir.create(output_path_inf, recursive = TRUE, showWarnings = FALSE)
 
 # Helper to save CSV files
 save_csv <- function(x, filename) {
@@ -151,14 +156,14 @@ species_dist_all <- ggplot(species_counts, aes(x = reorder(species, n), y = n)) 
 species_dist_all
 ggsave("species_dist_india_2023.png", plot = species_dist_all, path = output_path, width = 12, height = 10, dpi = 300)
 
-### Picking top 13 species since they have > 5 isolates and account for ~ 90% of isolates
-top13_species <- species_counts %>%
-  slice_max(n, n = 13) %>%
+### Picking top 13 species since they have >= 5 isolates and account for ~ 90% of isolates. In general going to use >= 5 as the threshold across countries for the first pass
+top_species <- species_counts %>%
+  filter(n > 4) %>%
   mutate(
     label = scales::percent(perc, accuracy = 0.1)
   )
 
-species_dist_top <- ggplot(top13_species, aes(x = reorder(species, n), y = n)) + 
+species_dist_top <- ggplot(top_species, aes(x = reorder(species, n), y = n)) + 
   geom_col() + geom_text(aes(label = label), hjust = -0.1) +
   coord_flip() + xlab("Species") +
   ylab("Number of isolates") + theme_minimal()
@@ -185,7 +190,7 @@ view(df_india_2023_covar)
 
 save_csv(df_india_2023_covar, "covariate_summary_stats_india_2023")
 
-### The top 13 species don't have zeros in any of the covariates at this aggregated level.
+### The top species don't have zeros in any of the covariates at this aggregated level.
 
 ## Create a df with number of counts from each of the categories of interest
 df_india_2023_covar_comb <- df_india_2023 %>%
@@ -357,3 +362,43 @@ heat_prop_sus <- ggplot(
 heat_prop_sus
 ggsave("species_antibiotics_EUCAST_sus_india_2023.png", plot = heat_prop_sus, path = output_path, width = 12, height = 10, dpi = 300)
 
+# 4. Save files to act as input for inference
+## At this stage keep all pathogens but with gram stain info since we might have to lump drop them differently in later iterations
+## Drop all antibiotics with NAs for EUCAST for all isolates and binarise entries. 1 for susceptible, 0 otherwise. NAs are kept as NAs
+
+sir_cols_keep <- df_india_2023 %>%
+  select(ends_with("_SIR_EUCAST_IR")) %>%
+  select(where(~ !all(is.na(.)))) %>%
+  names()
+
+df_india_2023_clean <- df_india_2023 %>%
+  select(
+    country, species, family, gender, age, icu, year, gramstain_amr,
+    all_of(sir_cols_keep)
+  ) %>%
+  rename_with(
+    ~ sub("_SIR_EUCAST_IR$", "_bin", .x),
+    all_of(sir_cols_keep)
+  ) %>%
+  mutate(
+    across(
+      ends_with("_bin"),
+      ~ case_when(
+        is.na(.) ~ NA_integer_,
+        . == "S" ~ 1L,
+        TRUE ~ 0L
+      )
+    )
+  ) %>%
+  mutate(
+    age = case_when(
+      age == "61+" ~ "61_and_over",
+      age == "Unknown" ~ "Unknown",
+      is.na(age) ~ NA_character_,
+      TRUE ~ "60_and_under"
+    )
+  )
+
+## Save data table for further analysis and modelling
+
+saveRDS(df_india_2023_clean, file = file.path(output_path_inf, "India_2023_modelling_data.RDS"))
