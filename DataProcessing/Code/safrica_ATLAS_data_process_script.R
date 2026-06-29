@@ -35,10 +35,15 @@ plan(multisession)
 # Setting working directory and file paths
 setwd("/Users/anjalikanande/Work_Oxford/Vivli_2026")
 
-input_path <- "/Users/anjalikanande/Work_Oxford/Vivli_2026/DataProcessing/InputData"
-output_path <- "/Users/anjalikanande/Work_Oxford/Vivli_2026/DataProcessing/Outputs/Safrica"
+input_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/DataProcessing/InputData"
 
+## Outputs for data processing
+output_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/DataProcessing/Outputs/Safrica"
 dir.create(output_path, recursive = TRUE, showWarnings = FALSE)
+
+## Outputs for inference inputs
+output_path_inf <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/Inference/InputData/Safrica"
+dir.create(output_path_inf, recursive = TRUE, showWarnings = FALSE)
 
 # Helper to save CSV files
 save_csv <- function(x, filename) {
@@ -128,6 +133,19 @@ species_counts <- df_safrica_2023 %>%
     label = scales::percent(perc, accuracy = 0.1)
   )
 
+### Adding gram positive/negative info
+species_counts <- species_counts %>%
+  mutate(gramstain_amr = mo_gramstain(species))
+
+### Counting the number of gram-positive and negative isolates for species with < 5 isolates.
+gram_isolate_counts <- species_counts %>%
+  filter(n < 5) %>%
+  group_by(gramstain_amr) %>%
+  summarise(
+    total_isolates = sum(n),
+    .groups = "drop"
+  )
+
 ### All species
 species_dist_all <- ggplot(species_counts, aes(x = reorder(species, n), y = n)) + 
   geom_col() + geom_text(aes(label = label), hjust = -0.1) +
@@ -137,16 +155,16 @@ species_dist_all <- ggplot(species_counts, aes(x = reorder(species, n), y = n)) 
 species_dist_all
 ggsave("species_dist_safrica_2023.png", plot = species_dist_all, path = output_path, width = 12, height = 10, dpi = 300)
 
-### Picking top 12 species since they have > 5 isolates and account for ~ 88% of isolates (might want to include more?)
+### Picking top 12 species since they have >= 5 isolates and account for ~ 88% of isolates (might want to include more?)
 sum(species_counts$perc[1:12])
 
-top12_species <- species_counts %>%
-  slice_max(n, n = 12) %>%
+top_species <- species_counts %>%
+  filter(n > 4) %>%
   mutate(
     label = scales::percent(perc, accuracy = 0.1)
   )
 
-species_dist_top <- ggplot(top12_species, aes(x = reorder(species, n), y = n)) + 
+species_dist_top <- ggplot(top_species, aes(x = reorder(species, n), y = n)) + 
   geom_col() + geom_text(aes(label = label), hjust = -0.1) +
   coord_flip() + xlab("Species") +
   ylab("Number of isolates") + theme_minimal()
@@ -347,3 +365,43 @@ heat_prop_sus <- ggplot(
 heat_prop_sus
 ggsave("species_antibiotics_EUCAST_sus_safrica_2023.png", plot = heat_prop_sus, path = output_path, width = 12, height = 10, dpi = 300)
 
+# 4. Save files to act as input for inference
+## At this stage keep all pathogens but with gram stain info since we might have to lump drop them differently in later iterations
+## Drop all antibiotics with NAs for EUCAST for all isolates and binarise entries. 1 for susceptible, 0 otherwise. NAs are kept as NAs
+
+sir_cols_keep <- df_safrica_2023 %>%
+  select(ends_with("_SIR_EUCAST_IR")) %>%
+  select(where(~ !all(is.na(.)))) %>%
+  names()
+
+df_safrica_2023_clean <- df_safrica_2023 %>%
+  select(
+    country, species, family, gender, age, icu, year, gramstain_amr,
+    all_of(sir_cols_keep)
+  ) %>%
+  rename_with(
+    ~ sub("_SIR_EUCAST_IR$", "_bin", .x),
+    all_of(sir_cols_keep)
+  ) %>%
+  mutate(
+    across(
+      ends_with("_bin"),
+      ~ case_when(
+        is.na(.) ~ NA_integer_,
+        . == "S" ~ 1L,
+        TRUE ~ 0L
+      )
+    )
+  ) %>%
+  mutate(
+    age = case_when(
+      age == "61+" ~ "61_and_over",
+      age == "Unknown" ~ "Unknown",
+      is.na(age) ~ NA_character_,
+      TRUE ~ "60_and_under"
+    )
+  )
+
+## Save data table for further analysis and modelling
+
+saveRDS(df_safrica_2023_clean, file = file.path(output_path_inf, "SouthAfrica_2023_modelling_data.RDS"))
