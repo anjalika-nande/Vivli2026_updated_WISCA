@@ -35,10 +35,15 @@ plan(multisession)
 # Setting working directory and file paths
 setwd("/Users/anjalikanande/Work_Oxford/Vivli_2026")
 
-input_path <- "/Users/anjalikanande/Work_Oxford/Vivli_2026/DataProcessing/InputData"
-output_path <- "/Users/anjalikanande/Work_Oxford/Vivli_2026/DataProcessing/Outputs/Morocco"
+input_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/DataProcessing/InputData"
 
+## Outputs for data processing
+output_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/DataProcessing/Outputs/Morocco"
 dir.create(output_path, recursive = TRUE, showWarnings = FALSE)
+
+## Outputs for inference inputs
+output_path_inf <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/Inference/InputData/Morocco"
+dir.create(output_path_inf, recursive = TRUE, showWarnings = FALSE)
 
 # Helper to save CSV files
 save_csv <- function(x, filename) {
@@ -126,6 +131,19 @@ species_counts <- df_morocco_2023 %>%
   ) %>%
   mutate(
     label = scales::percent(perc, accuracy = 0.1)
+  )
+
+### Adding gram positive/negative info
+species_counts <- species_counts %>%
+  mutate(gramstain_amr = mo_gramstain(species))
+
+### Counting the number of gram-positive and negative isolates for species with < 5 isolates.
+gram_isolate_counts <- species_counts %>%
+  filter(n < 5) %>%
+  group_by(gramstain_amr) %>%
+  summarise(
+    total_isolates = sum(n),
+    .groups = "drop"
   )
 
 ### All species
@@ -331,3 +349,43 @@ heat_prop_sus <- ggplot(
 heat_prop_sus
 ggsave("species_antibiotics_EUCAST_sus_morocco_2023.png", plot = heat_prop_sus, path = output_path, width = 12, height = 10, dpi = 300)
 
+# 4. Save files to act as input for inference
+## At this stage keep all pathogens but with gram stain info since we might have to lump drop them differently in later iterations
+## Drop all antibiotics with NAs for EUCAST for all isolates and binarise entries. 1 for susceptible, 0 otherwise. NAs are kept as NAs
+
+sir_cols_keep <- df_morocco_2023 %>%
+  select(ends_with("_SIR_EUCAST_IR")) %>%
+  select(where(~ !all(is.na(.)))) %>%
+  names()
+
+df_morocco_2023_clean <- df_morocco_2023 %>%
+  select(
+    country, species, family, gender, age, icu, year, gramstain_amr,
+    all_of(sir_cols_keep)
+  ) %>%
+  rename_with(
+    ~ sub("_SIR_EUCAST_IR$", "_bin", .x),
+    all_of(sir_cols_keep)
+  ) %>%
+  mutate(
+    across(
+      ends_with("_bin"),
+      ~ case_when(
+        is.na(.) ~ NA_integer_,
+        . == "S" ~ 1L,
+        TRUE ~ 0L
+      )
+    )
+  ) %>%
+  mutate(
+    age = case_when(
+      age == "61+" ~ "61_and_over",
+      age == "Unknown" ~ "Unknown",
+      is.na(age) ~ NA_character_,
+      TRUE ~ "60_and_under"
+    )
+  )
+
+## Save data table for further analysis and modelling
+
+saveRDS(df_morocco_2023_clean, file = file.path(output_path_inf, "Morocco_2023_modelling_data.RDS"))
