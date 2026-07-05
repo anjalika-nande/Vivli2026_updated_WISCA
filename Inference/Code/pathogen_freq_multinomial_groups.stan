@@ -35,7 +35,7 @@ transformed parameters {
 
 model {
   // Priors for fixed effects
-  to_vector(beta) ~ normal(0, 2);
+  to_vector(beta) ~ normal(0, 1);
 
   // Priors for group-level random effects
   to_vector(z_u) ~ normal(0, 1);

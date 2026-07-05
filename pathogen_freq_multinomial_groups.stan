@@ -34,7 +34,7 @@ transformed parameters {
 }
 
 model {
-  to_vector(beta) ~ normal(0, 2);
+  to_vector(beta) ~ normal(0, 1);
 
   to_vector(z_u) ~ normal(0, 1);
   sigma_u ~ normal(0, 1);

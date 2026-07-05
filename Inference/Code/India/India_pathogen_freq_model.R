@@ -5,6 +5,7 @@ library(posterior)
 library(bayesplot)
 library(ggplot2)
 library(purrr)
+library(bayesplot)
 
 # Setting working directory and file paths
 setwd("/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA")
@@ -190,7 +191,7 @@ transformed parameters {
 }
 
 model {
-  to_vector(beta) ~ normal(0, 2);
+  to_vector(beta) ~ normal(0, 1);
 
   to_vector(z_u) ~ normal(0, 1);
   sigma_u ~ normal(0, 1);
@@ -222,13 +223,15 @@ fit <- mod$sample(
   chains = 4,
   parallel_chains = 4,
   iter_warmup = 1000,
-  iter_sampling = 1000,
+  iter_sampling = 3000,
+  adapt_delta = 0.95,
   seed = 123
 )
 
 # 5. RUN DIAGNOSTIC TESTS
 ## Summary of main fitted parameters
-fit$summary(c("beta", "sigma_u"))
+fit$summary(variables = c("beta", "sigma_u")) %>%
+  select(variable, rhat, ess_bulk, ess_tail)
 
 ## Check for problematic parameters
 summary_df <- fit$summary()
@@ -240,14 +243,26 @@ fit$diagnostic_summary()
 ## Detailed diagnostic report
 fit$cmdstan_diagnose()
 
-## Trace plots
+## Draw from fit
 draws <- fit$draws()
 
-### Change these to view parameters of interest
-mcmc_trace(
+### Example trace plots. Change these to view parameters of interest
+trace_plot <- mcmc_trace(
   draws,
   pars = c("beta[1,1]", "beta[2,1]", "beta[3,1]", "beta[4,1]")
 )
+
+trace_plot
+
+ggsave(
+  filename = file.path(output_path, "India_example_trace_plots_beta.pdf"),
+  plot = trace_plot,
+  width = 8,
+  height = 6
+)
+
+rm(draws)
+gc()
 
 ## Posterior intervals for main fitted parameters
 fit$summary(
@@ -256,7 +271,6 @@ variables = c("sigma_u", "beta"),
 )
 
 ## Posterior predictive checks
-
 yrep_draws <- fit$draws("y_rep", format = "draws_matrix")
 y_obs <- as.vector(Y)
 
@@ -271,10 +285,62 @@ ppc_dens_overlay(
   yrep = as.matrix(yrep_df[1:100, ])
 )
 
-#### Posterior predictive checks by groups
+#### Posterior predictive checks by groups and pathogens for counts
+##### Parse variable names into group/pathogen indices
+var_names <- colnames(yrep_mat)
+idx <- gsub("y_rep\\[([0-9]+),([0-9]+)\\]", "\\1,\\2", var_names)
+idx_split <- do.call(rbind, strsplit(idx, ","))
+group_idx <- as.integer(idx_split[, 1])
+pathogen_idx <- as.integer(idx_split[, 2])
 
+##### Summarise y_rep draws per group x pathogen (mean + 90% interval)
+yrep_summary <- as.data.frame(yrep_mat) %>%
+  pivot_longer(everything(), names_to = "variable", values_to = "y_rep_val") %>%
+  mutate(
+    group_index = rep(group_idx, times = nrow(yrep_mat)),
+    pathogen_index = rep(pathogen_idx, times = nrow(yrep_mat)),
+    pathogen = colnames(Y)[pathogen_index]
+  ) %>%
+  group_by(group_index, pathogen) %>%
+  summarise(
+    predicted_count = mean(y_rep_val),
+    lower_90 = quantile(y_rep_val, 0.05),
+    upper_90 = quantile(y_rep_val, 0.95),
+    .groups = "drop"
+  )
 
-### Compare proportions
+##### Observed counts in long format
+obs_counts_long <- as.data.frame(Y) %>%
+  mutate(group_index = row_number()) %>%
+  pivot_longer(-group_index, names_to = "pathogen", values_to = "observed_count")
+
+ppc_counts_df <- obs_counts_long %>%
+  left_join(yrep_summary, by = c("group_index", "pathogen"))
+
+##### One plot per group
+group_plots_counts <- ppc_counts_df %>%
+  group_split(group_index) %>%
+  lapply(function(df) {
+    ggplot(df, aes(x = reorder(pathogen, observed_count))) +
+      geom_point(aes(y = observed_count), size = 2) +
+      geom_point(aes(y = predicted_count), shape = 1, size = 2) +
+      geom_errorbar(aes(ymin = lower_90, ymax = upper_90), width = 0.2, alpha = 0.5) +
+      coord_flip() +
+      labs(
+        x = "Pathogen", y = "Count",
+        title = paste("Group", unique(df$group_index)),
+        subtitle = "Filled = observed; open circle = posterior mean y_rep; bars = 90% interval"
+      ) +
+      theme_minimal()
+  })
+
+group_plots_counts[[1]]
+
+pdf(file.path(output_path, "India_pathogen_count_predictions_by_group.pdf"), width = 7, height = 5)
+walk(group_plots_counts, print)
+dev.off()
+
+### Same as above but compare proportions
 #### Observed proportions
 obs_props <- Y / rowSums(Y)
 
@@ -317,7 +383,7 @@ obs_theta_df <- obs_long %>%
   )
 
 #### Scatter plot (we want points to fall near the line) combining all pathogens
-ggplot(
+scatterplot_group <- ggplot(
   obs_theta_df,
   aes(x = observed_prop, y = predicted_prop)
 ) +
@@ -331,8 +397,17 @@ ggplot(
   ) +
   theme_minimal()
 
+scatterplot_group
+
+ggsave(
+  filename = file.path(output_path, "India_scatter_plot_group.pdf"),
+  plot = scatterplot_group,
+  width = 8,
+  height = 6
+)
+
 #### Per pathogen per group plots
-group_plots <- obs_theta_df %>%
+group_plots_prop <- obs_theta_df %>%
   group_split(group_index) %>%
   map(function(df) {
     group_label <- df %>%
@@ -358,7 +433,11 @@ group_plots <- obs_theta_df %>%
   })
 
 ##### Then view each group plot as needed
-group_plots[[1]]
+group_plots_prop[[1]]
+
+pdf(file.path(output_path, "India_pathogen_prop_predictions_by_group.pdf"), width = 7, height = 5)
+walk(group_plots_prop, print)
+dev.off()
 
 ### Heatmap of (observed - predicted) 
 ### Red means under prediction, blue means over prediction, white means about the same
@@ -369,7 +448,7 @@ obs_theta_df <- obs_theta_df %>%
     group_label = paste(age, gender, icu, sep = " | ")
   )
 
-ggplot(
+heatmap_pathogen_group <- ggplot(
   obs_theta_df,
   aes(
     x = pathogen,
@@ -396,3 +475,92 @@ ggplot(
     panel.grid = element_blank()
   )
 
+heatmap_pathogen_group
+
+ggsave(
+  filename = file.path(output_path, "India_heatmap_observed_minus_pred_prop.pdf"),
+  plot = heatmap_pathogen_group,
+  width = 8,
+  height = 6
+)
+
+### Compare priors and posteriors of the fitted parameters
+post_beta <- fit$draws("beta", format = "draws_df") %>%
+  as_tibble() %>%
+  select(-.chain, -.iteration, -.draw) %>%
+  pivot_longer(everything(), names_to = "parameter", values_to = "value") %>%
+  mutate(distribution = "posterior")
+
+post_sigma_u <- fit$draws("sigma_u", format = "draws_df") %>%
+  as_tibble() %>%
+  select(-.chain, -.iteration, -.draw) %>%
+  pivot_longer(everything(), names_to = "parameter", values_to = "value") %>%
+  mutate(distribution = "posterior")
+
+#### Generate prior distributions
+n_prior_draws <- 4000  # Match roughly to posterior draw count
+
+beta_param_names <- unique(post_beta$parameter)
+prior_beta <- expand_grid(
+  parameter = beta_param_names,
+  .draw = 1:n_prior_draws
+) %>%
+  mutate(
+    value = rnorm(n(), mean = 0, sd = 1),
+    distribution = "prior"
+  ) %>%
+  select(parameter, value, distribution)
+
+prior_sigma_u <- tibble(
+  parameter = "sigma_u",
+  value = abs(rnorm(n_prior_draws, mean = 0, sd = 1)),
+  distribution = "prior"
+)
+
+#### Combine and plot
+beta_combined <- bind_rows(
+  post_beta %>% select(parameter, value, distribution),
+  prior_beta
+)
+
+prior_post_beta <- ggplot(beta_combined, aes(x = value, fill = distribution)) +
+  geom_density(alpha = 0.5) +
+  facet_wrap(~ parameter, scales = "free") +
+  labs(
+    title = "Prior vs posterior: beta",
+    x = "Value", y = "Density"
+  ) +
+  theme_minimal()
+prior_post_beta
+
+sigma_u_combined <- bind_rows(
+  post_sigma_u %>% select(parameter, value, distribution),
+  prior_sigma_u
+)
+
+prior_post_sigma <- ggplot(sigma_u_combined, aes(x = value, fill = distribution)) +
+  geom_density(alpha = 0.5) +
+  labs(
+    title = "Prior vs posterior: sigma_u",
+    x = "Value", y = "Density"
+  ) +
+  theme_minimal()
+prior_post_sigma
+
+#### Save both plots
+ggsave(
+  filename = file.path(output_path, "India_prior_post_beta.pdf"),
+  plot = prior_post_beta,
+  width = 12,
+  height = 12,
+)
+
+ggsave(
+  filename = file.path(output_path, "India_prior_post_sigma.pdf"),
+  plot = prior_post_sigma,
+  width = 8,
+  height = 6
+)
+
+# 6. Save fitted model
+fit$save_object(file = file.path(output_path, "India_fitted_path_freq_model.rds"))
