@@ -6,6 +6,7 @@ library(bayesplot)
 library(ggplot2)
 library(purrr)
 library(bayesplot)
+library(binom)
 
 # Setting working directory and file paths
 setwd("/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA")
@@ -153,7 +154,7 @@ stan_data <- list(
   X = X
 )
 
-# 4. RUN STAN MODEL
+# 4. RUN STAN MODEL (Don't run this every time can upload saved results in section 5)
 writeLines(
   '
 data {
@@ -228,8 +229,13 @@ fit <- mod$sample(
   seed = 123
 )
 
+## Save fitted model
+fit$save_object(file = file.path(output_path, "India_fitted_path_freq_model.rds"))
+
 # 5. RUN DIAGNOSTIC TESTS
 ## Summary of main fitted parameters
+## Load fitted model
+fit <- readRDS(file.path(output_path, "India_fitted_path_freq_model.rds"))
 fit$summary(variables = c("beta", "sigma_u")) %>%
   select(variable, rhat, ess_bulk, ess_tail)
 
@@ -312,7 +318,10 @@ yrep_summary <- as.data.frame(yrep_mat) %>%
 ##### Observed counts in long format
 obs_counts_long <- as.data.frame(Y) %>%
   mutate(group_index = row_number()) %>%
-  pivot_longer(-group_index, names_to = "pathogen", values_to = "observed_count")
+  pivot_longer(-group_index, names_to = "pathogen", values_to = "observed_count") %>%
+  group_by(group_index) %>%
+  mutate(n_total = sum(observed_count)) %>%
+  ungroup()
 
 ppc_counts_df <- obs_counts_long %>%
   left_join(yrep_summary, by = c("group_index", "pathogen"))
@@ -382,6 +391,15 @@ obs_theta_df <- obs_long %>%
     by = "group_index"
   )
 
+# Join counts into obs_theta_df
+obs_theta_df <- obs_theta_df %>%
+  left_join(obs_counts_long, by = c("group_index", "pathogen"))
+
+# Compute observed 90% credible intervals (Jeffreys/Bayes interval)
+obs_ci <- binom.confint(obs_theta_df$observed_count, obs_theta_df$n_total,
+                        conf.level = 0.90, methods = "bayes")
+
+
 #### Scatter plot (we want points to fall near the line) combining all pathogens
 scatterplot_group <- ggplot(
   obs_theta_df,
@@ -407,6 +425,13 @@ ggsave(
 )
 
 #### Per pathogen per group plots
+obs_theta_df <- obs_theta_df %>%
+  mutate(
+    obs_lower_90 = obs_ci$lower,
+    obs_upper_90 = obs_ci$upper
+  )
+
+# Plotting code (same as before)
 group_plots_prop <- obs_theta_df %>%
   group_split(group_index) %>%
   map(function(df) {
@@ -415,19 +440,26 @@ group_plots_prop <- obs_theta_df %>%
       { paste0("Age: ", .$age, " | Gender: ", .$gender, " | ICU: ", .$icu) }
     
     ggplot(df, aes(x = reorder(pathogen, observed_prop))) +
-      geom_point(aes(y = observed_prop), size = 2) +
+      geom_point(aes(y = observed_prop), size = 2, position = position_nudge(x = 0.15)) +
       geom_point(aes(y = predicted_prop), shape = 1, size = 2) +
       geom_errorbar(
         aes(ymin = lower_90, ymax = upper_90),
         width = 0.2,
         alpha = 0.5
       ) +
+      geom_errorbar(
+        aes(ymin = obs_lower_90, ymax = obs_upper_90),
+        width = 0.2,
+        alpha = 0.5,
+        color = "red",
+        position = position_nudge(x = 0.15)
+      ) +
       coord_flip() +
       labs(
         x = "Pathogen",
         y = "Proportion",
         title = group_label,
-        subtitle = "Filled = observed; open circle = posterior mean; bars = 90% CI"
+        subtitle = "Filled = observed; open circle = posterior mean; black bars = posterior 90% CI; red bars = observed 90% CI"
       ) +
       theme_minimal()
   })
@@ -561,6 +593,3 @@ ggsave(
   width = 8,
   height = 6
 )
-
-# 6. Save fitted model
-fit$save_object(file = file.path(output_path, "India_fitted_path_freq_model.rds"))
