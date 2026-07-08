@@ -154,7 +154,7 @@ stan_data <- list(
   X = X
 )
 
-# 4. RUN STAN MODEL (Don't run this every time can upload saved results in section 5)
+# 4. RUN STAN MODEL (Run section once and then upload saved results in section 5 to create visualisations etc)
 writeLines(
   '
 data {
@@ -234,8 +234,8 @@ fit$save_object(file = file.path(output_path, "India_fitted_path_freq_model.rds"
 
 # 5. RUN DIAGNOSTIC TESTS
 ## Summary of main fitted parameters
-## Load fitted model
-fit <- readRDS(file.path(output_path, "India_fitted_path_freq_model.rds"))
+## Load fitted model (un-comment code if not running right after running the stan model)
+## fit <- readRDS(file.path(output_path, "India_fitted_path_freq_model.rds"))
 fit$summary(variables = c("beta", "sigma_u")) %>%
   select(variable, rhat, ess_bulk, ess_tail)
 
