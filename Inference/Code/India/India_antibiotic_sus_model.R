@@ -198,7 +198,189 @@ fits <- imap(stan_data_list, function(d, nm) {
   )
 })
 
+## Save fitted model
+fits$save_object(file = file.path(output_path, "India_fitted_abx_sus_model.rds"))
+
 # fits[["Escherichia coli"]]$summary("Omega") # etc.
 fits[["Escherichia coli"]]$diagnostic_summary()
 summary_df <- fits[["Escherichia coli"]]$summary()
 summary_df %>% filter(rhat > 1.01 | ess_bulk < 400 | ess_tail < 400)
+
+## -------------------------------------------------------------------
+## 6. Save each fitted model to disk
+## -------------------------------------------------------------------
+# cmdstanr fits must be saved with $save_object() (not plain saveRDS()) -
+# it copies the underlying CSV output files into the RDS so the fit
+# remains readable after temp files are cleaned up. One file per species.
+
+iwalk(fits, function(fit, nm) {
+  safe_name <- gsub("[^A-Za-z0-9]+", "_", nm)  # sanitise species name for filename
+  fit$save_object(
+    file = file.path(output_path, paste0("India_fitted_abx_sus_model_", safe_name, ".rds"))
+  )
+})
+
+# To reload a fit later:
+# fit_ecoli <- readRDS(file.path(output_path, "India_fitted_abx_sus_model_Escherichia_coli.rds"))
+
+## -------------------------------------------------------------------
+## 7. Diagnostics across all species, summarised in one table
+## -------------------------------------------------------------------
+# Pulls the key sampler health checks (divergences, treedepth, E-BFMI) and
+# convergence checks (max Rhat, min ESS) for each species' fit into a single
+# data frame, so problem species can be spotted at a glance rather than
+# inspecting each fit one at a time.
+diagnose_fit <- function(fit, nm) {
+  
+  sd <- fit$sampler_diagnostics(format = "df")
+  n_iter_total <- nrow(sd)
+  
+  n_divergent   <- sum(sd$divergent__)
+  n_max_treedepth <- sum(sd$treedepth__ >= fit$metadata()$max_treedepth)
+  ebfmi <- tryCatch(min(fit$diagnostic_summary(quiet = TRUE)$ebfmi), error = function(e) NA_real_)
+  
+  # Rhat / ESS across all monitored parameters (excludes Z_raw/Z/Y_rep/log_lik
+  # by default via variables(), which can be very high-dimensional and are
+  # not usually the target of convergence checks)
+  summ <- fit$summary(variables = c("alpha", "beta", "L", "Omega"))
+  
+  data.frame(
+    species          = nm,
+    n_divergent      = n_divergent,
+    pct_divergent    = round(100 * n_divergent / n_iter_total, 2),
+    n_max_treedepth  = n_max_treedepth,
+    min_ebfmi        = round(ebfmi, 3),
+    max_rhat         = round(max(summ$rhat, na.rm = TRUE), 3),
+    min_ess_bulk     = round(min(summ$ess_bulk, na.rm = TRUE), 0),
+    min_ess_tail     = round(min(summ$ess_tail, na.rm = TRUE), 0)
+  )
+}
+
+diagnostics_summary <- imap(fits, diagnose_fit) %>%
+  bind_rows() %>%
+  mutate(
+    flag = case_when(
+      n_divergent > 0                 ~ "divergences",
+      min_ebfmi < 0.3                 ~ "low E-BFMI",
+      max_rhat > 1.01                 ~ "high Rhat",
+      min_ess_bulk < 400              ~ "low ESS",
+      TRUE                            ~ "ok"
+    )
+  )
+
+print(diagnostics_summary)
+
+# Quick look at just the species that need a closer inspection
+diagnostics_summary %>% filter(flag != "ok")
+
+## -------------------------------------------------------------------
+## 8. Predicted P(susceptible) by patient subgroup, per species/antibiotic
+## -------------------------------------------------------------------
+# Computes posterior mean + 95% credible interval for P(susceptible) for
+# each of the 8 patient subgroups (gender x age x icu), for every
+# antibiotic within every species, then visualises as a faceted heatmap.
+
+
+# All 8 patient subgroup combinations, matching the model's dummy coding
+# (reference levels: Male, 60_and_under, non_icu)
+group_grid <- expand_grid(
+  gender = c("Male", "Female"),
+  age    = c("60_and_under", "61_and_over"),
+  icu    = c("non_icu", "icu")
+) %>%
+  mutate(
+    group_label    = paste(gender, age, icu, sep = " / "),
+    genderFemale   = as.integer(gender == "Female"),
+    age61_and_over = as.integer(age == "61_and_over"),
+    icuicu         = as.integer(icu == "icu")
+  )
+
+predict_group_probs <- function(fit, meta, group_grid) {
+  
+  D <- length(meta$antibiotics)
+  covariate_cols <- meta$covariates          # e.g. c("genderFemale","age61_and_over","icuicu")
+  X_grid <- as.matrix(group_grid[, covariate_cols])   # groups x P
+  
+  alpha_draws <- as_draws_matrix(fit$draws("alpha"))   # draws x D
+  
+  map_dfr(1:D, function(d) {
+    
+    beta_d <- as_draws_matrix(
+      fit$draws(variables = paste0("beta[", seq_along(covariate_cols), ",", d, "]"))
+    )  # draws x P, columns in covariate order
+    
+    lin_pred <- X_grid %*% t(beta_d)                     # groups x draws
+    lin_pred <- sweep(lin_pred, 2, alpha_draws[, d], "+")
+    p <- pnorm(lin_pred)                                  # groups x draws, P(susceptible)
+    
+    tibble(
+      antibiotic  = meta$antibiotics[d],
+      group_label = group_grid$group_label,
+      mean_prob   = rowMeans(p),
+      lower       = apply(p, 1, quantile, 0.025),
+      upper       = apply(p, 1, quantile, 0.975)
+    )
+  })
+}
+
+group_probs_all <- imap_dfr(fits, function(fit, nm) {
+  meta <- stan_data_list[[nm]]$meta
+  predict_group_probs(fit, meta, group_grid) %>%
+    mutate(species = nm, .before = 1)
+})
+
+## -- Primary view: heatmap of posterior mean P(susceptible) --------------
+
+post_mean_sus <- ggplot(group_probs_all, aes(x = group_label, y = antibiotic, fill = mean_prob)) +
+  geom_tile(color = "white", linewidth = 0.3) +
+  facet_wrap(~ species, scales = "free_y") +
+  scale_fill_viridis_c(limits = c(0, 1), name = "P(susceptible)") +
+  labs(x = "Patient subgroup", y = "Antibiotic") +
+  theme_minimal(base_size = 10) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+ggsave(
+  filename = file.path(output_path, "India_post_mean_sus_per_pathogen.pdf"),
+  plot = post_mean_sus,
+  width = 20,
+  height = 18
+)
+
+## -- Companion view: credible interval width (uncertainty) ---------------
+# Same layout, but fill = width of the 95% CrI, so wide/uncertain cells
+# (often the smaller-N species or subgroups) are visible at a glance
+# rather than hidden behind a confident-looking mean.
+
+group_probs_all <- group_probs_all %>% mutate(ci_width = upper - lower)
+
+ggplot(group_probs_all, aes(x = group_label, y = antibiotic, fill = ci_width)) +
+  geom_tile(color = "white", linewidth = 0.3) +
+  facet_wrap(~ species, scales = "free_y") +
+  scale_fill_viridis_c(option = "magma", name = "95% CrI width") +
+  labs(x = "Patient subgroup", y = "Antibiotic",
+       title = "Uncertainty in predicted P(susceptible)") +
+  theme_minimal(base_size = 10) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+## -- Optional secondary view: dot-and-whisker for a single species -------
+# More precise for comparing subgroups within one species/antibiotic set;
+# swap species_name for whichever you want to inspect more closely.
+
+species_name <- names(fits)[1]
+
+post_mean_sus_whisker <- group_probs_all %>%
+  filter(species == species_name) %>%
+  ggplot(aes(x = mean_prob, y = antibiotic, color = group_label)) +
+  geom_pointrange(aes(xmin = lower, xmax = upper),
+                  position = position_dodge(width = 0.6), size = 0.3) +
+  labs(x = "P(susceptible)", y = NULL, color = "Patient subgroup",
+       title = species_name) +
+  xlim(0, 1) +
+  theme_minimal(base_size = 10)
+
+ggsave(
+  filename = file.path(output_path, "India_post_mean_sus_per_pathogen_whisker_example.pdf"),
+  plot = post_mean_sus_whisker,
+  width = 20,
+  height = 18
+)
