@@ -384,3 +384,149 @@ ggsave(
   width = 20,
   height = 18
 )
+
+# -------------------------------------------------------------------
+## 9. Prior vs posterior comparison, one figure per pathogen
+## -------------------------------------------------------------------
+# Refits the same compiled model per species with N_obs = 0, so the
+# likelihood drops out and alpha/beta/L are sampled purely from their
+# priors - this gives an exact prior comparison at the correct
+# dimensionality (D antibiotics) for each species, rather than relying
+# on an approximate analytic formula for the LKJ marginal.
+
+prior_fits <- imap(stan_data_list, function(d, nm) {
+  message("Prior sampling: ", nm)
+  prior_data <- d[stan_only_fields]
+  prior_data$N_obs <- 0L
+  prior_data$n_idx <- integer(0)
+  prior_data$d_idx <- integer(0)
+  prior_data$y_obs <- integer(0)
+  
+  mod$sample(
+    data            = prior_data,
+    chains          = 2,
+    parallel_chains = 2,
+    iter_warmup     = 500,
+    iter_sampling   = 1000,
+    seed            = 456,
+    refresh         = 0
+  )
+})
+
+# Pulls alpha, beta, and off-diagonal Omega draws into a long data frame
+# with human-readable parameter labels (antibiotic / covariate names)
+extract_named_draws <- function(fit, meta) {
+  
+  D    <- length(meta$antibiotics)
+  P    <- length(meta$covariates)
+  abx  <- meta$antibiotics
+  covs <- meta$covariates
+  
+  alpha_long <- suppressMessages(
+    as_draws_df(fit$draws("alpha")) %>%
+      select(starts_with("alpha["))
+  ) %>%
+    pivot_longer(everything(), names_to = "raw", values_to = "value") %>%
+    mutate(
+      d = as.integer(gsub("alpha\\[(\\d+)\\]", "\\1", raw)),
+      parameter = paste0("alpha: ", abx[d])
+    ) %>%
+    select(parameter, value)
+  
+  beta_long <- suppressMessages(
+    as_draws_df(fit$draws("beta")) %>%
+      select(starts_with("beta["))
+  ) %>%
+    pivot_longer(everything(), names_to = "raw", values_to = "value") %>%
+    mutate(
+      idx = gsub("beta\\[(\\d+),(\\d+)\\]", "\\1_\\2", raw),
+      p   = as.integer(sub("_.*", "", idx)),
+      d   = as.integer(sub(".*_", "", idx)),
+      parameter = paste0("beta: ", covs[p], " -> ", abx[d])
+    ) %>%
+    select(parameter, value)
+  
+  keep_names <- c()
+  for (i in 1:(D - 1)) for (j in (i + 1):D) {
+    keep_names <- c(keep_names, paste0("Omega[", i, ",", j, "]"))
+  }
+  
+  omega_long <- suppressMessages(
+    as_draws_df(fit$draws("Omega")) %>%
+      select(all_of(keep_names))
+  ) %>%
+    pivot_longer(everything(), names_to = "raw", values_to = "value") %>%
+    mutate(
+      idx = gsub("Omega\\[(\\d+),(\\d+)\\]", "\\1_\\2", raw),
+      i   = as.integer(sub("_.*", "", idx)),
+      j   = as.integer(sub(".*_", "", idx)),
+      parameter = paste0("Omega: ", abx[i], " x ", abx[j])
+    ) %>%
+    select(parameter, value)
+  
+  bind_rows(alpha_long, beta_long, omega_long)
+}
+
+plot_prior_posterior <- function(species_name) {
+  
+  meta <- stan_data_list[[species_name]]$meta
+  
+  post_long  <- extract_named_draws(fits[[species_name]],       meta) %>% mutate(source = "posterior")
+  prior_long <- extract_named_draws(prior_fits[[species_name]], meta) %>% mutate(source = "prior")
+  
+  combined <- bind_rows(post_long, prior_long) %>%
+    mutate(param_group = case_when(
+      startsWith(parameter, "alpha") ~ "alpha",
+      startsWith(parameter, "beta")  ~ "beta",
+      startsWith(parameter, "Omega") ~ "Omega"
+    ))
+  
+  # One plot per parameter group, sized to the number of facets it actually
+  # needs, so panels stay readable instead of being crammed into one figure
+  make_group_plot <- function(group_name) {
+    df <- combined %>% filter(param_group == group_name)
+    if (nrow(df) == 0) return(NULL)
+    
+    n_facets <- n_distinct(df$parameter)
+    ncol_use <- min(4, n_facets)
+    nrow_use <- ceiling(n_facets / ncol_use)
+    
+    p <- ggplot(df, aes(x = value, fill = source, color = source)) +
+      geom_density(alpha = 0.4, linewidth = 0.3) +
+      facet_wrap(~ parameter, scales = "free", ncol = ncol_use) +
+      scale_fill_manual(values = c(prior = "grey60", posterior = "steelblue")) +
+      scale_color_manual(values = c(prior = "grey60", posterior = "steelblue")) +
+      labs(title = paste0(species_name, " - ", group_name), x = NULL, y = "Density") +
+      theme_minimal(base_size = 9) +
+      theme(legend.position = "top")
+    
+    list(plot = p, ncol = ncol_use, nrow = nrow_use)
+  }
+  
+  list(
+    alpha = make_group_plot("alpha"),
+    beta  = make_group_plot("beta"),
+    Omega = make_group_plot("Omega")
+  )
+}
+
+prior_posterior_plots <- map(names(fits), plot_prior_posterior) %>%
+  set_names(names(fits))
+
+# Save one figure per pathogen per parameter group (alpha / beta / Omega),
+# each sized proportionally to how many facets it contains
+iwalk(prior_posterior_plots, function(groups, species_name) {
+  safe_name <- gsub("[^A-Za-z0-9]+", "_", species_name)
+  
+  iwalk(groups, function(g, group_name) {
+    if (is.null(g)) return(invisible(NULL))
+    ggsave(
+      file.path(output_path, paste0("prior_posterior_", safe_name, "_", group_name, ".png")),
+      g$plot,
+      width  = 3 * g$ncol,
+      height = pmax(3, 2.2 * g$nrow),
+      dpi    = 300,
+      limitsize = FALSE
+    )
+  })
+})
