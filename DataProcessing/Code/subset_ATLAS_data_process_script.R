@@ -33,10 +33,10 @@ library(wbstats)
 plan(multisession)
 
 # Setting working directory and file paths
-setwd("/Users/anjalikanande/Work_Oxford/Vivli_2026")
+setwd("/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA")
 
-input_path <- "/Users/anjalikanande/Work_Oxford/Vivli_2026/DataProcessing/InputData"
-output_path <- "/Users/anjalikanande/Work_Oxford/Vivli_2026/DataProcessing/Outputs"
+input_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/DataProcessing/InputData"
+output_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/DataProcessing/Outputs"
 
 dir.create(output_path, recursive = TRUE, showWarnings = FALSE)
 
@@ -229,17 +229,7 @@ na_proportions_IR <- na_proportions_IR %>%
 
 nrow(na_proportions_IR)
 
-# 6. CLEAN THE DATA SET TO GET RID OF COLUMNS THAT WERE JUST FOR CHECKING AND THEN SAVE
-## Remove intrinsic_resistant columns
-cols_to_remove <- names(df_adult)[
-  grepl("_intrinsic_resistant$", names(df_adult))
-]
-
-cols_to_remove
-
-df_adult <- df_adult %>%
-  select(-all_of(cols_to_remove))
-
+# 6. SAVE FILE
 ## Save this intermediate file to avoid having to re-run EUCAST analysis every time. Since we will be fitting each country separately 
 ## further file processing will be done in one script per country, for e.g., india_ATLAS_data_process_script.R
 

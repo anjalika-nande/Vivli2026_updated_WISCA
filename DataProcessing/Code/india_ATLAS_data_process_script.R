@@ -30,6 +30,8 @@ library(sf)
 library(scales)
 library(rnaturalearth)
 library(wbstats)
+library(dplyr)
+library(stringr)
 plan(multisession)
 
 # Setting working directory and file paths
@@ -362,14 +364,36 @@ heat_prop_sus <- ggplot(
 heat_prop_sus
 ggsave("species_antibiotics_EUCAST_sus_india_2023.png", plot = heat_prop_sus, path = output_path, width = 12, height = 10, dpi = 300)
 
-# 4. Save files to act as input for inference
+# 4. Clean file and add information about intrinsic resistance
 ## At this stage keep all pathogens but with gram stain info since we might have to lump drop them differently in later iterations
 ## Drop all antibiotics with NAs for EUCAST for all isolates and binarise entries. 1 for susceptible, 0 otherwise. NAs are kept as NAs
+## Information about intrinsic resistance is added here since the AMR package didn't do it for some reason! (check why when time in the future)
 
 sir_cols_keep <- df_india_2023 %>%
   select(ends_with("_SIR_EUCAST_IR")) %>%
   select(where(~ !all(is.na(.)))) %>%
   names()
+
+for (col in sir_cols) {
+  # Extract antibiotic prefix
+  ab <- str_remove(col, "_SIR_EUCAST_IR$")
+  
+  # Corresponding intrinsic resistance column
+  ir_col <- paste0(ab, "_intrinsic_resistant")
+  
+  if (ir_col %in% names(df_india_2023)) {
+    df_india_2023 <- df_india_2023 %>%
+      mutate(
+        !!col := if_else(
+          is.na(.data[[col]]) & .data[[ir_col]] == TRUE,
+          "R",
+          .data[[col]]
+        )
+      )
+  } else {
+    warning(paste("No matching intrinsic resistance column found for:", ab))
+  }
+}
 
 df_india_2023_clean <- df_india_2023 %>%
   select(
@@ -399,6 +423,80 @@ df_india_2023_clean <- df_india_2023 %>%
     )
   )
 
-## Save data table for further analysis and modelling
+sir_cols <- names(df_india_2023_clean)[str_detect(names(df_india_2023_clean), "_bin$")]
 
+## Plot heatmap to see how previous one is changed after adding information about intrinsic resistance
+#### Calculate proportion susceptible
+heat_df_sus_IR <- df_india_2023_clean %>%
+  select(species, all_of(sir_cols)) %>%
+  pivot_longer(
+    cols = -species,
+    names_to = "antibiotic",
+    values_to = "sir"
+  ) %>%
+  group_by(species, antibiotic) %>%
+  summarise(
+    n_tested = sum(!is.na(sir)),
+    n_susceptible = sum(sir == "1", na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    prop_susceptible = ifelse(
+      n_tested > 0,
+      n_susceptible / n_tested,
+      NA_real_
+    )
+  )
+
+species_order <- species_counts %>%
+  arrange(n_isolates) %>%
+  pull(species)
+
+heat_df_sus_IR$species <- factor(heat_df_sus_IR$species, levels = species_order)
+
+#### Clean antibiotic names for plotting
+heat_df_sus_IR$antibiotic <- gsub(
+  "_bin$",
+  "",
+  heat_df_sus_IR$antibiotic
+)
+
+#### Heatmap
+heat_prop_sus_IR <- ggplot(
+  heat_df_sus_IR,
+  aes(
+    x = antibiotic,
+    y = species,
+    fill = prop_susceptible
+  )
+) +
+  geom_tile(color = "grey90") +
+  scale_fill_gradient(
+    low = "red",
+    high = "darkgreen",
+    limits = c(0, 1),
+    na.value = "white",
+    name = "Proportion\nsusceptible"
+  ) +
+  labs(
+    x = "Antibiotic",
+    y = "Species",
+    title = "Proportion susceptible by species and antibiotic"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1
+    ),
+    panel.grid = element_blank()
+  )
+
+heat_prop_sus_IR
+ggsave("species_antibiotics_EUCAST_sus_india_2023_IR.png", plot = heat_prop_sus, path = output_path, width = 12, height = 10, dpi = 300)
+
+### 
+
+
+# 5. Save data table for further analysis and modelling
 saveRDS(df_india_2023_clean, file = file.path(output_path_inf, "India_2023_modelling_data.RDS"))
