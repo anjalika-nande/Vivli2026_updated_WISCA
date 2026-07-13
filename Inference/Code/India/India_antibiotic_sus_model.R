@@ -403,7 +403,8 @@ plot_species_dot_whisker <- function(species_name) {
            mean_prob = prop_susceptible, lower = obs_lower, upper = obs_upper) %>%
     mutate(source = "Observed (2023)")
   
-  ggplot(bind_rows(pred_df, obs_df), aes(x = mean_prob, y = antibiotic, color = source)) +
+  ggplot(bind_rows(pred_df, obs_df) %>% mutate(antibiotic = str_remove(antibiotic, "_bin$")),
+         aes(x = mean_prob, y = antibiotic, color = source)) +
     geom_pointrange(aes(xmin = lower, xmax = upper),
                     position = position_dodge(width = 0.5), size = 0.3) +
     facet_wrap(~ group_label) +
@@ -418,8 +419,27 @@ plot_species_dot_whisker <- function(species_name) {
     )
 }
 
+### Most abundant pathogen
 species_name <- names(fits)[1]
-plot_species_dot_whisker(species_name)
+post_mean_sus_whisker<-plot_species_dot_whisker(species_name)
+post_mean_sus_whisker
+ggsave(
+  filename = file.path(output_path, "India_post_mean_sus_per_pathogen_whisker_most_abundant.pdf"),
+  plot = post_mean_sus_whisker,
+  width = 20,
+  height = 18
+)
+
+### Least abundant pathogen
+species_name <- tail(names(fits), 1)
+post_mean_sus_whisker<-plot_species_dot_whisker(species_name)
+post_mean_sus_whisker
+ggsave(
+  filename = file.path(output_path, "India_post_mean_sus_per_pathogen_whisker_least_abundant.pdf"),
+  plot = post_mean_sus_whisker,
+  width = 20,
+  height = 18
+)
 
 ## Prior vs posterior comparison, one figure per pathogen
 ## Refits the same compiled model per species with N_obs = 0, so the
