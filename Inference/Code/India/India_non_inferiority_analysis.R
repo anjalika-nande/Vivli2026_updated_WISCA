@@ -94,7 +94,7 @@ ni_results_relaxed %>% filter(declared_noninferior) %>% arrange(comparator, grou
 
 NI_comp_strict <- ggplot(ni_results_strict, aes(x = mean_diff, y = group_label, color = declared_noninferior)) +
   geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
-  geom_vline(xintercept = ni_margin, linetype = "dashed", color = "firebrick") +
+  geom_vline(xintercept = ni_margin_strict, linetype = "dashed", color = "firebrick") +
   geom_pointrange(aes(xmin = diff_lower, xmax = diff_upper), size = 0.3) +
   facet_wrap(~ comparator) +
   scale_color_manual(
@@ -124,7 +124,7 @@ ggsave(
 
 NI_comp_relaxed <- ggplot(ni_results_relaxed, aes(x = mean_diff, y = group_label, color = declared_noninferior)) +
   geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
-  geom_vline(xintercept = ni_margin, linetype = "dashed", color = "firebrick") +
+  geom_vline(xintercept = ni_margin_relaxed, linetype = "dashed", color = "firebrick") +
   geom_pointrange(aes(xmin = diff_lower, xmax = diff_upper), size = 0.3) +
   facet_wrap(~ comparator) +
   scale_color_manual(
