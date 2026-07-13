@@ -493,10 +493,291 @@ heat_prop_sus_IR <- ggplot(
   )
 
 heat_prop_sus_IR
-ggsave("species_antibiotics_EUCAST_sus_india_2023_IR.png", plot = heat_prop_sus, path = output_path, width = 12, height = 10, dpi = 300)
-
-### 
-
+ggsave("species_antibiotics_EUCAST_sus_india_2023_IR.png", plot = heat_prop_sus_IR, path = output_path, width = 12, height = 10, dpi = 300)
 
 # 5. Save data table for further analysis and modelling
 saveRDS(df_india_2023_clean, file = file.path(output_path_inf, "India_2023_modelling_data.RDS"))
+
+# 6. Similarly clean and save 2024 data to be used for validation later on. 
+df_india_2024 <- df_india %>% filter(year == '2024')
+
+## Running similar checks for comparison
+#### Antibiotic columns to use
+abx_cols <- intersect(df_antibiotics$Antibiotic, names(df_india_2024))
+
+#### Number of isolates per species
+species_counts <- df_india_2024 %>%
+  count(species, name = "n_isolates")
+
+#### Number of non-NA tests per species and antibiotic
+heat_df <- df_india_2024 %>%
+  select(species, all_of(abx_cols)) %>%
+  mutate(
+    across(
+      all_of(abx_cols),
+      ~ !is.na(.)
+    )
+  ) %>%
+  pivot_longer(
+    cols = -species,
+    names_to = "antibiotic",
+    values_to = "tested"
+  ) %>%
+  group_by(species, antibiotic) %>%
+  summarise(
+    n_tests = sum(tested),
+    .groups = "drop"
+  ) %>%
+  left_join(species_counts, by = "species") %>%
+  mutate(
+    prop_tested = n_tests / n_isolates
+  )
+
+species_order <- species_counts %>%
+  arrange(n_isolates) %>%
+  pull(species)
+
+heat_df$species <- factor(
+  heat_df$species,
+  levels = species_order
+)
+
+heat_df$tested <- ifelse(heat_df$prop_tested > 0, 1, 0) # Prop tested are always either 0 or 1
+
+heat_number_tested <- ggplot(
+  heat_df,
+  aes(x = antibiotic,
+      y = species,
+      fill = factor(tested))
+) +
+  geom_tile(color = "grey90") +
+  scale_fill_manual(
+    values = c("0" = "white",
+               "1" = "steelblue"),
+    labels = c("Not tested", "Tested"),
+    name = NULL
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  ) +
+  labs(
+    x = "Antibiotic",
+    y = "Species"
+  )
+
+heat_number_tested
+
+ggsave("species_antibiotics_tested_india_2024.png", plot = heat_number_tested, path = output_path, width = 12, height = 10, dpi = 300)
+
+### Proportion of susceptibility among tested isolates
+#### Antibiotic columns to use
+abx_cols <- intersect(df_antibiotics$Antibiotic, names(df_india_2024))
+sir_cols <- paste0(abx_cols, "_SIR_EUCAST_IR")
+
+#### Number of isolates per species
+species_counts <- df_india_2024 %>%
+  count(species, name = "n_isolates")
+
+#### Calculate proportion susceptible
+heat_df_sus <- df_india_2024 %>%
+  select(species, all_of(sir_cols)) %>%
+  pivot_longer(
+    cols = -species,
+    names_to = "antibiotic",
+    values_to = "sir"
+  ) %>%
+  group_by(species, antibiotic) %>%
+  summarise(
+    n_tested = sum(!is.na(sir)),
+    n_susceptible = sum(sir == "S", na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    prop_susceptible = ifelse(
+      n_tested > 0,
+      n_susceptible / n_tested,
+      NA_real_
+    )
+  )
+
+species_order <- species_counts %>%
+  arrange(n_isolates) %>%
+  pull(species)
+
+heat_df_sus$species <- factor(heat_df_sus$species, levels = species_order)
+
+#### Clean antibiotic names for plotting
+heat_df_sus$antibiotic <- gsub(
+  "_SIR_EUCAST_IR$",
+  "",
+  heat_df_sus$antibiotic
+)
+
+# Heatmap
+heat_prop_sus <- ggplot(
+  heat_df_sus,
+  aes(
+    x = antibiotic,
+    y = species,
+    fill = prop_susceptible
+  )
+) +
+  geom_tile(color = "grey90") +
+  scale_fill_gradient(
+    low = "red",
+    high = "darkgreen",
+    limits = c(0, 1),
+    na.value = "white",
+    name = "Proportion\nsusceptible"
+  ) +
+  labs(
+    x = "Antibiotic",
+    y = "Species",
+    title = "Proportion susceptible by species and antibiotic"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1
+    ),
+    panel.grid = element_blank()
+  )
+
+heat_prop_sus
+ggsave("species_antibiotics_EUCAST_sus_india_2024.png", plot = heat_prop_sus, path = output_path, width = 12, height = 10, dpi = 300)
+
+## Clean file and add information about intrinsic resistance
+## At this stage keep all pathogens but with gram stain info since we might have to lump drop them differently in later iterations
+## Drop all antibiotics with NAs for EUCAST for all isolates and binarise entries. 1 for susceptible, 0 otherwise. NAs are kept as NAs
+## Information about intrinsic resistance is added here since the AMR package didn't do it for some reason! (check why when time in the future)
+
+sir_cols_keep <- df_india_2024 %>%
+  select(ends_with("_SIR_EUCAST_IR")) %>%
+  select(where(~ !all(is.na(.)))) %>%
+  names()
+
+for (col in sir_cols) {
+  # Extract antibiotic prefix
+  ab <- str_remove(col, "_SIR_EUCAST_IR$")
+  
+  # Corresponding intrinsic resistance column
+  ir_col <- paste0(ab, "_intrinsic_resistant")
+  
+  if (ir_col %in% names(df_india_2024)) {
+    df_india_2024 <- df_india_2024 %>%
+      mutate(
+        !!col := if_else(
+          is.na(.data[[col]]) & .data[[ir_col]] == TRUE,
+          "R",
+          .data[[col]]
+        )
+      )
+  } else {
+    warning(paste("No matching intrinsic resistance column found for:", ab))
+  }
+}
+
+df_india_2024_clean <- df_india_2024 %>%
+  select(
+    country, species, family, gender, age, icu, year, gramstain_amr,
+    all_of(sir_cols_keep)
+  ) %>%
+  rename_with(
+    ~ sub("_SIR_EUCAST_IR$", "_bin", .x),
+    all_of(sir_cols_keep)
+  ) %>%
+  mutate(
+    across(
+      ends_with("_bin"),
+      ~ case_when(
+        is.na(.) ~ NA_integer_,
+        . == "S" ~ 1L,
+        TRUE ~ 0L
+      )
+    )
+  ) %>%
+  mutate(
+    age = case_when(
+      age == "61+" ~ "61_and_over",
+      age == "Unknown" ~ "Unknown",
+      is.na(age) ~ NA_character_,
+      TRUE ~ "60_and_under"
+    )
+  )
+
+sir_cols <- names(df_india_2024_clean)[str_detect(names(df_india_2024_clean), "_bin$")]
+
+## Plot heatmap to see how previous one is changed after adding information about intrinsic resistance
+#### Calculate proportion susceptible
+heat_df_sus_IR <- df_india_2024_clean %>%
+  select(species, all_of(sir_cols)) %>%
+  pivot_longer(
+    cols = -species,
+    names_to = "antibiotic",
+    values_to = "sir"
+  ) %>%
+  group_by(species, antibiotic) %>%
+  summarise(
+    n_tested = sum(!is.na(sir)),
+    n_susceptible = sum(sir == "1", na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    prop_susceptible = ifelse(
+      n_tested > 0,
+      n_susceptible / n_tested,
+      NA_real_
+    )
+  )
+
+species_order <- species_counts %>%
+  arrange(n_isolates) %>%
+  pull(species)
+
+heat_df_sus_IR$species <- factor(heat_df_sus_IR$species, levels = species_order)
+
+#### Clean antibiotic names for plotting
+heat_df_sus_IR$antibiotic <- gsub(
+  "_bin$",
+  "",
+  heat_df_sus_IR$antibiotic
+)
+
+#### Heatmap
+heat_prop_sus_IR <- ggplot(
+  heat_df_sus_IR,
+  aes(
+    x = antibiotic,
+    y = species,
+    fill = prop_susceptible
+  )
+) +
+  geom_tile(color = "grey90") +
+  scale_fill_gradient(
+    low = "red",
+    high = "darkgreen",
+    limits = c(0, 1),
+    na.value = "white",
+    name = "Proportion\nsusceptible"
+  ) +
+  labs(
+    x = "Antibiotic",
+    y = "Species",
+    title = "Proportion susceptible by species and antibiotic"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1
+    ),
+    panel.grid = element_blank()
+  )
+
+heat_prop_sus_IR
+ggsave("species_antibiotics_EUCAST_sus_india_2024_IR.png", plot = heat_prop_sus_IR, path = output_path, width = 12, height = 10, dpi = 300)
+
+## Save data table for further analysis and validation
+saveRDS(df_india_2024_clean, file = file.path(output_path_inf, "India_2024_modelling_data.RDS"))
