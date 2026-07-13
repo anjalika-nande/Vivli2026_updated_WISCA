@@ -159,7 +159,7 @@ prepare_stan_data <- function(species_name, df, abx_cols, min_tested = 1) {
     # metadata, not passed to Stan - keep alongside for labelling posteriors
     meta = list(
       species     = species_name,
-      antibiotics = abx_keep,
+      antibiotics = antibiotics = str_remove(abx_keep, "_bin$"),
       covariates  = colnames(X)
     )
   )
@@ -361,28 +361,65 @@ ggplot(group_probs_all, aes(x = group_label, y = antibiotic, fill = ci_width)) +
   theme_minimal(base_size = 10) +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 
-## -- Dot-and-whisker plots for a single species -------
-## More precise for comparing subgroups within one species/antibiotic set;
-## swap species_name for whichever you want to inspect more closely.
+## -- Observed 2023 proportions, for overlaying on the dot-and-whisker plot --
+# Computed directly from df_recoded per species/group/antibiotic, with a
+# Jeffreys interval (consistent with the convention used elsewhere in this
+# pipeline for small-sample binomial proportions).
+
+observed_summary_2023 <- imap_dfr(stan_data_list, function(d, species_name) {
+  df_sp <- df_recoded %>%
+    filter(species == species_name) %>%
+    mutate(group_label = paste(gender, age, icu, sep = " / "))
+  
+  map_dfr(d$meta$antibiotics, function(ab) {
+    df_sp %>%
+      filter(!is.na(.data[[ab]])) %>%
+      group_by(group_label) %>%
+      summarise(n_tested = n(), n_susceptible = sum(.data[[ab]]), .groups = "drop") %>%
+      mutate(antibiotic = ab)
+  }) %>%
+    mutate(species = species_name, .before = 1)
+}) %>%
+  mutate(
+    prop_susceptible = n_susceptible / n_tested,
+    obs_lower = qbeta(0.025, n_susceptible + 0.5, n_tested - n_susceptible + 0.5),
+    obs_upper = qbeta(0.975, n_susceptible + 0.5, n_tested - n_susceptible + 0.5)
+  )
+
+## -- Dot-and-whisker per species: one facet per patient subgroup, with -----
+## -- observed 2023 proportions (grey) overlaid on predicted values (teal) --
+# swap species_name for whichever pathogen you want to inspect
+
+plot_species_dot_whisker <- function(species_name) {
+  
+  pred_df <- group_probs_all %>%
+    filter(species == species_name) %>%
+    select(antibiotic, group_label, mean_prob, lower, upper) %>%
+    mutate(source = "Predicted (posterior)")
+  
+  obs_df <- observed_summary_2023 %>%
+    filter(species == species_name) %>%
+    select(antibiotic, group_label,
+           mean_prob = prop_susceptible, lower = obs_lower, upper = obs_upper) %>%
+    mutate(source = "Observed (2023)")
+  
+  ggplot(bind_rows(pred_df, obs_df), aes(x = mean_prob, y = antibiotic, color = source)) +
+    geom_pointrange(aes(xmin = lower, xmax = upper),
+                    position = position_dodge(width = 0.5), size = 0.3) +
+    facet_wrap(~ group_label) +
+    scale_color_manual(values = c("Predicted (posterior)" = "#008080", "Observed (2023)" = "grey40"),
+                       name = NULL) +
+    labs(x = "P(susceptible)", y = NULL, title = species_name) +
+    xlim(0, 1) +
+    theme_minimal(base_size = 9) +
+    theme(
+      panel.border     = element_rect(color = "grey30", fill = NA, linewidth = 0.4),
+      panel.grid.minor = element_blank()
+    )
+}
 
 species_name <- names(fits)[1]
-
-post_mean_sus_whisker <- group_probs_all %>%
-  filter(species == species_name) %>%
-  ggplot(aes(x = mean_prob, y = antibiotic, color = group_label)) +
-  geom_pointrange(aes(xmin = lower, xmax = upper),
-                  position = position_dodge(width = 0.6), size = 0.3) +
-  labs(x = "P(susceptible)", y = NULL, color = "Patient subgroup",
-       title = species_name) +
-  xlim(0, 1) +
-  theme_minimal(base_size = 10)
-
-ggsave(
-  filename = file.path(output_path, "India_post_mean_sus_per_pathogen_whisker_example.pdf"),
-  plot = post_mean_sus_whisker,
-  width = 20,
-  height = 18
-)
+plot_species_dot_whisker(species_name)
 
 ## Prior vs posterior comparison, one figure per pathogen
 ## Refits the same compiled model per species with N_obs = 0, so the
