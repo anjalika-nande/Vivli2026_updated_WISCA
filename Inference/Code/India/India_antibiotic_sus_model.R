@@ -14,6 +14,9 @@ setwd("/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA")
 
 input_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/Inference/InputData/India"
 
+## Input path for the multinomial model
+input_path_multi <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/Inference/Outputs/India/Pathogen_freq"
+
 ## Outputs for data processing
 output_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/Inference/Outputs/India/Antibiotic_susceptibility"
 dir.create(output_path, recursive = TRUE, showWarnings = FALSE)
@@ -192,44 +195,34 @@ fits <- imap(stan_data_list, function(d, nm) {
     chains          = 4,
     parallel_chains = 4,
     iter_warmup     = 1000,
-    iter_sampling   = 1000,
+    iter_sampling   = 3000,
     adapt_delta     = 0.95,
     seed            = 123
   )
 })
 
-## Save fitted model
-fits$save_object(file = file.path(output_path, "India_fitted_abx_sus_model.rds"))
-
-# fits[["Escherichia coli"]]$summary("Omega") # etc.
-fits[["Escherichia coli"]]$diagnostic_summary()
-summary_df <- fits[["Escherichia coli"]]$summary()
-summary_df %>% filter(rhat > 1.01 | ess_bulk < 400 | ess_tail < 400)
-
-## -------------------------------------------------------------------
-## 6. Save each fitted model to disk
-## -------------------------------------------------------------------
+# 7. Save each fitted model to disk
 # cmdstanr fits must be saved with $save_object() (not plain saveRDS()) -
 # it copies the underlying CSV output files into the RDS so the fit
 # remains readable after temp files are cleaned up. One file per species.
 
-iwalk(fits, function(fit, nm) {
-  safe_name <- gsub("[^A-Za-z0-9]+", "_", nm)  # sanitise species name for filename
-  fit$save_object(
-    file = file.path(output_path, paste0("India_fitted_abx_sus_model_", safe_name, ".rds"))
-  )
-})
+## Note: these are very large files so maybe it is better to just load fits from first model and then calculate the joint posterior which gets saved.
+## Commenting out for now for this reason
+##iwalk(fits, function(fit, nm) {
+##  safe_name <- gsub("[^A-Za-z0-9]+", "_", nm)  # sanitise species name for filename
+##  fit$save_object(
+##    file = file.path(output_path, paste0("India_fitted_abx_sus_model_", safe_name, ".rds"))
+##)
+##})
 
-# To reload a fit later:
-# fit_ecoli <- readRDS(file.path(output_path, "India_fitted_abx_sus_model_Escherichia_coli.rds"))
+## To reload a fit later:
+## fit_ecoli <- readRDS(file.path(output_path, "India_fitted_abx_sus_model_Escherichia_coli.rds"))
 
-## -------------------------------------------------------------------
-## 7. Diagnostics across all species, summarised in one table
-## -------------------------------------------------------------------
+# 8. Diagnostics across all species, summarised in one table
 # Pulls the key sampler health checks (divergences, treedepth, E-BFMI) and
 # convergence checks (max Rhat, min ESS) for each species' fit into a single
 # data frame, so problem species can be spotted at a glance rather than
-# inspecting each fit one at a time.
+# inspecting each fit one at a time. Harder to visualise given the number of models fit
 diagnose_fit <- function(fit, nm) {
   
   sd <- fit$sampler_diagnostics(format = "df")
@@ -270,23 +263,26 @@ diagnostics_summary <- imap(fits, diagnose_fit) %>%
 
 print(diagnostics_summary)
 
-# Quick look at just the species that need a closer inspection
+# Quick look at species that need a closer inspection
 diagnostics_summary %>% filter(flag != "ok")
 
-## -------------------------------------------------------------------
-## 8. Predicted P(susceptible) by patient subgroup, per species/antibiotic
-## -------------------------------------------------------------------
+# 9. Predicted P(susceptible) by patient subgroup, per species/antibiotic
 # Computes posterior mean + 95% credible interval for P(susceptible) for
 # each of the 8 patient subgroups (gender x age x icu), for every
 # antibiotic within every species, then visualises as a faceted heatmap.
 
-
-# All 8 patient subgroup combinations, matching the model's dummy coding
-# (reference levels: Male, 60_and_under, non_icu)
-group_grid <- expand_grid(
-  gender = c("Male", "Female"),
-  age    = c("60_and_under", "61_and_over"),
-  icu    = c("non_icu", "icu")
+# All 8 patient subgroup combinations, in the exact order used by fit_multi's
+# G index (reference: 60_and_under, Male, non_icu)
+group_grid <- tribble(
+  ~gender,   ~age,             ~icu,
+  "Male",    "60_and_under",   "non_icu",
+  "Male",    "61_and_over",    "non_icu",
+  "Female",  "60_and_under",   "non_icu",
+  "Female",  "61_and_over",    "non_icu",
+  "Male",    "60_and_under",   "icu",
+  "Male",    "61_and_over",    "icu",
+  "Female",  "60_and_under",   "icu",
+  "Female",  "61_and_over",    "icu"
 ) %>%
   mutate(
     group_label    = paste(gender, age, icu, sep = " / "),
@@ -329,12 +325,15 @@ group_probs_all <- imap_dfr(fits, function(fit, nm) {
     mutate(species = nm, .before = 1)
 })
 
-## -- Primary view: heatmap of posterior mean P(susceptible) --------------
+## -- Heatmap of posterior mean P(susceptible) --------------
 
 post_mean_sus <- ggplot(group_probs_all, aes(x = group_label, y = antibiotic, fill = mean_prob)) +
   geom_tile(color = "white", linewidth = 0.3) +
   facet_wrap(~ species, scales = "free_y") +
-  scale_fill_viridis_c(limits = c(0, 1), name = "P(susceptible)") +
+  scale_fill_gradient2(
+    low = "red", mid = "yellow", high = "darkgreen",
+    midpoint = 0.5, limits = c(0, 1), name = "P(susceptible)"
+  ) +
   labs(x = "Patient subgroup", y = "Antibiotic") +
   theme_minimal(base_size = 10) +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
@@ -346,7 +345,7 @@ ggsave(
   height = 18
 )
 
-## -- Companion view: credible interval width (uncertainty) ---------------
+## -- Credible interval width (uncertainty) ---------------
 # Same layout, but fill = width of the 95% CrI, so wide/uncertain cells
 # (often the smaller-N species or subgroups) are visible at a glance
 # rather than hidden behind a confident-looking mean.
@@ -362,9 +361,9 @@ ggplot(group_probs_all, aes(x = group_label, y = antibiotic, fill = ci_width)) +
   theme_minimal(base_size = 10) +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 
-## -- Optional secondary view: dot-and-whisker for a single species -------
-# More precise for comparing subgroups within one species/antibiotic set;
-# swap species_name for whichever you want to inspect more closely.
+## -- Dot-and-whisker plots for a single species -------
+## More precise for comparing subgroups within one species/antibiotic set;
+## swap species_name for whichever you want to inspect more closely.
 
 species_name <- names(fits)[1]
 
@@ -385,14 +384,12 @@ ggsave(
   height = 18
 )
 
-# -------------------------------------------------------------------
-## 9. Prior vs posterior comparison, one figure per pathogen
-## -------------------------------------------------------------------
-# Refits the same compiled model per species with N_obs = 0, so the
-# likelihood drops out and alpha/beta/L are sampled purely from their
-# priors - this gives an exact prior comparison at the correct
-# dimensionality (D antibiotics) for each species, rather than relying
-# on an approximate analytic formula for the LKJ marginal.
+## Prior vs posterior comparison, one figure per pathogen
+## Refits the same compiled model per species with N_obs = 0, so the
+## likelihood drops out and alpha/beta/L are sampled purely from their
+## priors - this gives an exact prior comparison at the correct
+## dimensionality (D antibiotics) for each species, rather than relying
+## on an approximate analytic formula for the LKJ marginal.
 
 prior_fits <- imap(stan_data_list, function(d, nm) {
   message("Prior sampling: ", nm)
@@ -413,8 +410,8 @@ prior_fits <- imap(stan_data_list, function(d, nm) {
   )
 })
 
-# Pulls alpha, beta, and off-diagonal Omega draws into a long data frame
-# with human-readable parameter labels (antibiotic / covariate names)
+### Pulls alpha, beta, and off-diagonal Omega draws into a long data frame
+### with human-readable parameter labels (antibiotic / covariate names)
 extract_named_draws <- function(fit, meta) {
   
   D    <- length(meta$antibiotics)
@@ -481,8 +478,8 @@ plot_prior_posterior <- function(species_name) {
       startsWith(parameter, "Omega") ~ "Omega"
     ))
   
-  # One plot per parameter group, sized to the number of facets it actually
-  # needs, so panels stay readable instead of being crammed into one figure
+  ### One plot per parameter group, sized to the number of facets it actually
+  ### needs, so panels stay readable instead of being crammed into one figure
   make_group_plot <- function(group_name) {
     df <- combined %>% filter(param_group == group_name)
     if (nrow(df) == 0) return(NULL)
@@ -513,8 +510,8 @@ plot_prior_posterior <- function(species_name) {
 prior_posterior_plots <- map(names(fits), plot_prior_posterior) %>%
   set_names(names(fits))
 
-# Save one figure per pathogen per parameter group (alpha / beta / Omega),
-# each sized proportionally to how many facets it contains
+### Save one figure per pathogen per parameter group (alpha / beta / Omega),
+### each sized proportionally to how many facets it contains. Note: Given the number of parameters this is hard to visualise but good for just checking quickly etc.
 iwalk(prior_posterior_plots, function(groups, species_name) {
   safe_name <- gsub("[^A-Za-z0-9]+", "_", species_name)
   
@@ -530,3 +527,190 @@ iwalk(prior_posterior_plots, function(groups, species_name) {
     )
   })
 })
+
+# 10. Marginal P(susceptible | antibiotic, group), combining across pathogens
+## -------------------------------------------------------------------
+# P(susceptible | antibiotic, group) = sum_species theta[group,species] *
+#                                       P(susceptible | species, antibiotic, group)
+#
+# theta_out (pathogen composition model) and the per-species susceptibility
+# fits are draws from two INDEPENDENTLY run Stan models - there is no
+# draw-by-draw correspondence between them. Both are resampled to a common
+# length M_target and paired index-for-index, which is a valid Monte Carlo
+# approach to sampling the product distribution given exchangeable draws.
+# Critically, the resampling indices (idx_freq for theta, one idx_sp per
+# species for susceptibility) are drawn ONCE and reused across every
+# antibiotic - not resampled fresh per antibiotic - so that column m of
+# every antibiotic's combined draws matrix corresponds to the same
+# underlying posterior draw. This preserves the within-species
+# cross-antibiotic correlation captured by Omega in the original
+# per-pathogen model, which matters for anything comparing two antibiotics
+# using the same draws (e.g. a non-inferiority analysis).
+#
+# Not every species has every antibiotic fitted (drugs with too few tested
+# isolates for a species were dropped upstream). For a given antibiotic,
+# theta is therefore restricted to, and renormalised over, only the species
+# for which that antibiotic was actually fitted.
+
+set.seed(2026)
+
+fit_multi <- readRDS(file.path(input_path_multi, "India_fitted_path_freq_model.rds"))
+
+species_order <- df_recoded %>%
+  count(species, name = "n_isolates") %>%
+  arrange(n_isolates) %>%
+  pull(species)   # ascending N - must match K-index order in fit_multi
+
+G <- nrow(group_grid)          # must match G-index order in fit_multi
+K <- length(species_order)
+
+# Extract theta_out draws into an array: M_freq x G x K
+theta_draws_df <- as_draws_df(fit_multi$draws("theta_out"))
+M_freq <- nrow(theta_draws_df)
+
+theta_arr <- array(NA_real_, dim = c(M_freq, G, K))
+for (g in 1:G) {
+  for (k in 1:K) {
+    theta_arr[, g, k] <- theta_draws_df[[paste0("theta_out[", g, ",", k, "]")]]
+  }
+}
+
+# Raw (unsummarised) posterior draws of P(susceptible | group, antibiotic)
+# per species - groups x draws matrix per antibiotic, keyed by species
+predict_group_draws <- function(fit, meta, group_grid) {
+  D <- length(meta$antibiotics)
+  covariate_cols <- meta$covariates
+  X_grid <- as.matrix(group_grid[, covariate_cols])
+  alpha_draws <- as_draws_matrix(fit$draws("alpha"))
+  
+  out <- list()
+  for (d in 1:D) {
+    beta_d <- as_draws_matrix(
+      fit$draws(variables = paste0("beta[", seq_along(covariate_cols), ",", d, "]"))
+    )
+    lin_pred <- X_grid %*% t(beta_d)
+    lin_pred <- sweep(lin_pred, 2, alpha_draws[, d], "+")
+    out[[meta$antibiotics[d]]] <- pnorm(lin_pred)   # groups x draws
+  }
+  out
+}
+
+species_draws <- imap(fits, function(fit, nm) {
+  predict_group_draws(fit, stan_data_list[[nm]]$meta, group_grid)
+})
+
+## Fix resampling indices ONCE, shared across all antibiotics for matched draws
+M_target <- 2000
+
+idx_freq <- sample(seq_len(M_freq), M_target, replace = M_freq < M_target)
+
+species_idx_map <- imap(species_draws, function(abx_list, sp) {
+  M_species <- ncol(abx_list[[1]])   # all antibiotics for a species share the same draw count
+  sample(seq_len(M_species), M_target, replace = M_species < M_target)
+})
+
+combine_susceptibility <- function(antibiotic) {
+  
+  has_drug_idx <- which(sapply(species_order, function(sp) antibiotic %in% names(species_draws[[sp]])))
+  if (length(has_drug_idx) == 0) return(NULL)
+  
+  # theta restricted to species with this antibiotic, renormalised to sum to 1
+  theta_sub <- theta_arr[idx_freq, , has_drug_idx, drop = FALSE]   # M_target x G x nsp
+  denom <- apply(theta_sub, c(1, 2), sum)                          # M_target x G
+  theta_norm <- array(NA_real_, dim = dim(theta_sub))
+  for (i in seq_along(has_drug_idx)) theta_norm[, , i] <- theta_sub[, , i] / denom
+  
+  # susceptibility draws per included species, using the SAME per-species
+  # index for every antibiotic to have the same underlying species-level posterior draw. Necessary later on for non-inferiority analysis
+  combined <- matrix(0, nrow = G, ncol = M_target)
+  for (i in seq_along(has_drug_idx)) {
+    sp <- species_order[has_drug_idx[i]]
+    p_mat <- species_draws[[sp]][[antibiotic]]                     # G x M_species
+    idx_sp <- species_idx_map[[sp]]                                # shared across antibiotics
+    w <- t(theta_norm[, , i])                                      # G x M_target
+    combined <- combined + w * p_mat[, idx_sp, drop = FALSE]
+  }
+  
+  rownames(combined) <- group_grid$group_label
+  
+  summary_tbl <- tibble(
+    antibiotic          = antibiotic,
+    group_label         = group_grid$group_label,
+    mean_prob           = rowMeans(combined),
+    lower               = apply(combined, 1, quantile, 0.025),
+    upper               = apply(combined, 1, quantile, 0.975),
+    n_species_included  = length(has_drug_idx)
+  )
+  
+  list(summary = summary_tbl, draws = combined)   # draws: G x M_target matrix
+}
+
+all_antibiotics <- unique(unlist(lapply(stan_data_list, function(d) d$meta$antibiotics)))
+
+combine_results <- map(all_antibiotics, combine_susceptibility) %>% set_names(all_antibiotics)
+combine_results <- compact(combine_results)   # drop antibiotics with no covering species
+
+marginal_susceptibility <- map_dfr(combine_results, "summary")
+marginal_draws <- map(combine_results, "draws")   # list of G x M_target matrices, keyed by antibiotic
+
+## Heatmap: marginal P(susceptible | antibiotic) across pathogens, by group
+marginal_sus_heatmap <- ggplot(marginal_susceptibility, aes(x = group_label, y = antibiotic, fill = mean_prob)) +
+  geom_tile(color = "white", linewidth = 0.3) +
+  scale_fill_gradient2(
+    low = "darkorange", mid = "white", high = "#008080",
+    midpoint = 0.5, limits = c(0, 1), name = "P(susceptible)"
+  ) +
+  labs(
+    x = "Patient subgroup", y = "Antibiotic",
+    title = "Marginal probability of susceptibility across pathogens",
+    subtitle = "P(susceptible | antibiotic, group) = sum_species theta[group,species] x P(susceptible | species, antibiotic, group)"
+  ) +
+  theme_minimal(base_size = 10) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+marginal_sus_heatmap
+
+ggsave(
+  filename = file.path(output_path, "India_marginal_sus_mean_heatmap.pdf"),
+  plot = marginal_sus_heatmap,
+  width = 20,
+  height = 18
+)
+
+## Dot-and-whisker: same information but with the 95% CrI shown explicitly
+marginal_sus_whisker <- ggplot(marginal_susceptibility, aes(x = mean_prob, y = group_label)) +
+  geom_pointrange(aes(xmin = lower, xmax = upper), size = 0.3, color = "#008080") +
+  facet_wrap(~ antibiotic) +
+  labs(
+    x = "P(susceptible)", y = "Patient subgroup",
+    title = "Marginal P(susceptible | antibiotic, group) with 95% CrI"
+  ) +
+  xlim(0, 1) +
+  theme_minimal(base_size = 9)
+marginal_sus_whisker
+
+ggsave(
+  filename = file.path(output_path, "India_marginal_sus_whisker.pdf"),
+  plot = marginal_sus_whisker,
+  width = 20,
+  height = 18
+)
+
+# 11. Save the marginal posterior for use in a separate validation script
+## -------------------------------------------------------------------
+# Bundles the raw draws (needed for proper posterior predictive comparison
+# against new data, e.g. 2024), the summary table, and the metadata needed
+# to interpret group/antibiotic indices correctly in a fresh session.
+
+marginal_posterior_bundle <- list(
+  draws          = marginal_draws,        # list keyed by antibiotic: G x M_target matrix
+  summary        = marginal_susceptibility,
+  group_grid     = group_grid,            # group_label order matches draws' row order
+  species_order  = species_order,         # ascending-N order used to align with fit_multi's K
+  M_target       = 2000,
+  created        = Sys.time()
+)
+
+saveRDS(
+  marginal_posterior_bundle,
+  file.path(output_path, "India_marginal_susceptibility_posterior.rds")
+)
