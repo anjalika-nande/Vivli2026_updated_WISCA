@@ -606,8 +606,14 @@ iwalk(prior_posterior_plots, function(groups, species_name) {
 #
 # Not every species has every antibiotic fitted (drugs with too few tested
 # isolates for a species were dropped upstream). For a given antibiotic,
-# theta is therefore restricted to, and renormalised over, only the species
-# for which that antibiotic was actually fitted.
+# species without a fitted panel entry are still included in the sum with
+# their full theta weight, but contribute P(susceptible) = 0 - i.e. a
+# species never successfully tested/treated with that drug is treated as
+# never susceptible to it, rather than being excluded and theta
+# renormalised over the remaining species. This is a more conservative
+# assumption: it pulls the marginal probability down for antibiotics with
+# a narrower tested panel, in proportion to how much pathogen-composition
+# weight sits on the untested species.
 
 set.seed(2026)
 
@@ -656,7 +662,7 @@ species_draws <- imap(fits, function(fit, nm) {
   predict_group_draws(fit, stan_data_list[[nm]]$meta, group_grid)
 })
 
-## Fix resampling indices ONCE, shared across all antibiotics for matched draws
+# Fix resampling indices ONCE, shared across all antibiotics for matched draws
 M_target <- 2000
 
 idx_freq <- sample(seq_len(M_freq), M_target, replace = M_freq < M_target)
@@ -671,20 +677,24 @@ combine_susceptibility <- function(antibiotic) {
   has_drug_idx <- which(sapply(species_order, function(sp) antibiotic %in% names(species_draws[[sp]])))
   if (length(has_drug_idx) == 0) return(NULL)
   
-  # theta restricted to species with this antibiotic, renormalised to sum to 1
-  theta_sub <- theta_arr[idx_freq, , has_drug_idx, drop = FALSE]   # M_target x G x nsp
-  denom <- apply(theta_sub, c(1, 2), sum)                          # M_target x G
-  theta_norm <- array(NA_real_, dim = dim(theta_sub))
-  for (i in seq_along(has_drug_idx)) theta_norm[, , i] <- theta_sub[, , i] / denom
+  # theta used as-is across all K species (already sums to 1 over all
+  # species per draw/group) - NOT restricted or renormalised to species
+  # with this antibiotic fitted. Species without a fitted panel entry for
+  # this antibiotic simply never get added into `combined` below, which
+  # is equivalent to them contributing P(susceptible) = 0 while still
+  # holding their full theta weight in the denominator.
+  theta_sub <- theta_arr[idx_freq, , , drop = FALSE]   # M_target x G x K
   
-  # susceptibility draws per included species, using the SAME per-species
-  # index for every antibiotic to have the same underlying species-level posterior draw. Necessary later on for non-inferiority analysis
+  # susceptibility draws per species with this antibiotic fitted, using
+  # the SAME per-species index for every antibiotic - this is what keeps
+  # Meropenem and a comparator paired to the same underlying species-level
+  # posterior draw
   combined <- matrix(0, nrow = G, ncol = M_target)
-  for (i in seq_along(has_drug_idx)) {
-    sp <- species_order[has_drug_idx[i]]
+  for (sp_idx in has_drug_idx) {
+    sp <- species_order[sp_idx]
     p_mat <- species_draws[[sp]][[antibiotic]]                     # G x M_species
     idx_sp <- species_idx_map[[sp]]                                # shared across antibiotics
-    w <- t(theta_norm[, , i])                                      # G x M_target
+    w <- t(theta_sub[, , sp_idx])                                  # G x M_target
     combined <- combined + w * p_mat[, idx_sp, drop = FALSE]
   }
   
@@ -696,7 +706,8 @@ combine_susceptibility <- function(antibiotic) {
     mean_prob           = rowMeans(combined),
     lower               = apply(combined, 1, quantile, 0.025),
     upper               = apply(combined, 1, quantile, 0.975),
-    n_species_included  = length(has_drug_idx)
+    n_species_tested    = length(has_drug_idx),   # out of K total species
+    n_species_total     = K
   )
   
   list(summary = summary_tbl, draws = combined)   # draws: G x M_target matrix
