@@ -35,7 +35,8 @@ marginal_draws <- bundle$draws             # list keyed by antibiotic: G x M_tar
 ## -------------------------------------------------------------------
 
 reference_abx <- "Meropenem_bin"
-ni_margin     <- 0.10   # placeholder - set to your clinically justified margin
+ni_margin_strict <- 0.125   # Based on FDA guidance for CAP non-inferiority trials
+ni_margin_relaxed <- 0.2 
 ni_threshold  <- 0.975  # posterior probability required to declare non-inferiority
 
 stopifnot(reference_abx %in% names(marginal_draws))
@@ -47,7 +48,7 @@ ref_draws <- marginal_draws[[reference_abx]]   # G x M matrix
 ## 2. Compute matched-draw differences per comparator x group
 ## -------------------------------------------------------------------
 
-run_ni_check <- function(comp_abx) {
+run_ni_check <- function(comp_abx, ni_margin) {
   
   comp_draws <- marginal_draws[[comp_abx]]                  # G x M matrix
   M <- min(ncol(ref_draws), ncol(comp_draws))                # guard in case draw counts differ
@@ -66,13 +67,23 @@ run_ni_check <- function(comp_abx) {
   )
 }
 
-ni_results <- map_dfr(comparator_abx, run_ni_check) %>%
+### Results for strict margin
+ni_results_strict <- map_dfr(comparator_abx, run_ni_check, ni_margin = ni_margin_strict) %>%
   mutate(comparator = str_remove(comparator, "_bin$"))
 
-print(ni_results)
+print(ni_results_strict)
 
 # Quick look at which comparator x group combinations clear the bar
-ni_results %>% filter(declared_noninferior) %>% arrange(comparator, group_label)
+ni_results_strict %>% filter(declared_noninferior) %>% arrange(comparator, group_label)
+
+### Results for relaxed margin
+ni_results_relaxed <- map_dfr(comparator_abx, run_ni_check, ni_margin = ni_margin_relaxed) %>%
+  mutate(comparator = str_remove(comparator, "_bin$"))
+
+print(ni_results_relaxed)
+
+# Quick look at which comparator x group combinations clear the bar
+ni_results_relaxed %>% filter(declared_noninferior) %>% arrange(comparator, group_label)
 
 ## -------------------------------------------------------------------
 ## 3. Forest-style plot: difference (reference - comparator) with 95% CrI
@@ -81,13 +92,13 @@ ni_results %>% filter(declared_noninferior) %>% arrange(comparator, group_label)
 # a comparator/group whose whisker stays entirely left of the margin line
 # clearly demonstrates non-inferiority; one that crosses it does not.
 
-NI_comp <- ggplot(ni_results, aes(x = mean_diff, y = group_label, color = declared_noninferior)) +
+NI_comp_strict <- ggplot(ni_results_strict, aes(x = mean_diff, y = group_label, color = declared_noninferior)) +
   geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
   geom_vline(xintercept = ni_margin, linetype = "dashed", color = "firebrick") +
   geom_pointrange(aes(xmin = diff_lower, xmax = diff_upper), size = 0.3) +
   facet_wrap(~ comparator) +
   scale_color_manual(
-    values = c(`TRUE` = "red", `FALSE` = "#008080"),
+    values = c(`TRUE` = "blue", `FALSE` = "grey50"),
     name = "Non-inferior",
     labels = c(`TRUE` = "Yes", `FALSE` = "No")
   ) +
@@ -95,18 +106,48 @@ NI_comp <- ggplot(ni_results, aes(x = mean_diff, y = group_label, color = declar
     x = "P(susceptible | Meropenem) - P(susceptible | comparator)",
     y = "Patient subgroup",
     title = "Non-inferiority comparison vs Meropenem",
-    subtitle = paste0("Dashed grey = no difference, dashed red = margin (", ni_margin, ")")
+    subtitle = paste0("Dashed grey = no difference, dashed red = margin (", ni_margin_strict, ")")
   ) +
   theme_minimal(base_size = 9) +
   theme(
     panel.border     = element_rect(color = "grey30", fill = NA, linewidth = 0.4),
     panel.grid.minor = element_blank()
   )
-NI_comp
+NI_comp_strict
 
 ggsave(
-  filename = file.path(output_path, "India_NI_whisker.pdf"),
-  plot = NI_comp,
+  filename = file.path(output_path, "India_NI_whisker_strict.pdf"),
+  plot = NI_comp_strict,
+  width = 20,
+  height = 18
+)
+
+NI_comp_relaxed <- ggplot(ni_results_relaxed, aes(x = mean_diff, y = group_label, color = declared_noninferior)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_vline(xintercept = ni_margin, linetype = "dashed", color = "firebrick") +
+  geom_pointrange(aes(xmin = diff_lower, xmax = diff_upper), size = 0.3) +
+  facet_wrap(~ comparator) +
+  scale_color_manual(
+    values = c(`TRUE` = "blue", `FALSE` = "grey50"),
+    name = "Non-inferior",
+    labels = c(`TRUE` = "Yes", `FALSE` = "No")
+  ) +
+  labs(
+    x = "P(susceptible | Meropenem) - P(susceptible | comparator)",
+    y = "Patient subgroup",
+    title = "Non-inferiority comparison vs Meropenem",
+    subtitle = paste0("Dashed grey = no difference, dashed red = margin (", ni_margin_relaxed, ")")
+  ) +
+  theme_minimal(base_size = 9) +
+  theme(
+    panel.border     = element_rect(color = "grey30", fill = NA, linewidth = 0.4),
+    panel.grid.minor = element_blank()
+  )
+NI_comp_relaxed
+
+ggsave(
+  filename = file.path(output_path, "India_NI_whisker_relaxed.pdf"),
+  plot = NI_comp_relaxed,
   width = 20,
   height = 18
 )
@@ -117,12 +158,12 @@ ggsave(
 # Midpoint set at the decision threshold, so the colour break itself
 # marks the pass/fail boundary rather than an arbitrary 0.5.
 
-NI_heatmap <- ggplot(ni_results, aes(x = group_label, y = comparator, fill = prob_noninferior)) +
+NI_heatmap_strict <- ggplot(ni_results_strict, aes(x = group_label, y = comparator, fill = prob_noninferior)) +
   geom_tile(color = "white", linewidth = 0.3) +
   scale_fill_gradient2(
-    low = "darkorange", mid = "white", high = "#008080",
+    low = "grey70", mid = "blue", high = "#008080",
     midpoint = ni_threshold, limits = c(0, 1),
-    name = paste0("P(non-inferior)\n(margin = ", ni_margin, ")")
+    name = paste0("P(non-inferior)\n(margin = ", ni_margin_strict, ")")
   ) +
   labs(
     x = "Patient subgroup", y = "Comparator antibiotic",
@@ -130,10 +171,35 @@ NI_heatmap <- ggplot(ni_results, aes(x = group_label, y = comparator, fill = pro
   ) +
   theme_minimal(base_size = 10) +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
-NI_heatmap
+
+NI_heatmap_strict
+
 ggsave(
-  filename = file.path(output_path, "India_NI_heatmap.pdf"),
-  plot = NI_heatmap,
+  filename = file.path(output_path, "India_NI_heatmap_strict.pdf"),
+  plot = NI_heatmap_strict,
+  width = 20,
+  height = 18
+)
+
+NI_heatmap_relaxed <- ggplot(ni_results_relaxed, aes(x = group_label, y = comparator, fill = prob_noninferior)) +
+  geom_tile(color = "white", linewidth = 0.3) +
+  scale_fill_gradient2(
+    low = "grey70", mid = "blue", high = "#008080",
+    midpoint = ni_threshold, limits = c(0, 1),
+    name = paste0("P(non-inferior)\n(margin = ", ni_margin_relaxed, ")")
+  ) +
+  labs(
+    x = "Patient subgroup", y = "Comparator antibiotic",
+    title = "Posterior probability of non-inferiority to Meropenem"
+  ) +
+  theme_minimal(base_size = 10) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+NI_heatmap_relaxed
+
+ggsave(
+  filename = file.path(output_path, "India_NI_heatmap_relaxed.pdf"),
+  plot = NI_heatmap_relaxed,
   width = 20,
   height = 18
 )
