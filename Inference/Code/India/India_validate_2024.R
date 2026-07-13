@@ -46,7 +46,11 @@ df_india_2024 <- df_india_2024_raw %>%
       TRUE ~ NA_character_
     ),
     icu = factor(icu, levels = c("non_icu", "icu")),
-    species = factor(species)
+    species = factor(species),
+    # NA (not tested) recoded to 0 (resistant/non-susceptible) across all
+    # antibiotic columns, consistent with treating untested antibiotics as
+    # non-susceptible in the marginal posterior model
+    across(ends_with("_bin"), ~ replace_na(.x, 0))
   ) %>%
   filter(
     !is.na(species),
@@ -66,17 +70,17 @@ observed_summary <- map_dfr(abx_cols, function(cc) {
     filter(!is.na(.data[[cc]])) %>%
     group_by(group_label) %>%
     summarise(
-      n_tested      = n(),
+      n_isolates      = n(), 
       n_susceptible = sum(.data[[cc]]),
       .groups = "drop"
     ) %>%
     mutate(antibiotic = cc)
 }) %>%
   mutate(
-    prop_susceptible = n_susceptible / n_tested,
+    prop_susceptible = n_susceptible / n_isolates,
     # Jeffreys interval for the observed proportion
-    ci_lower = qbeta(0.025, n_susceptible + 0.5, n_tested - n_susceptible + 0.5),
-    ci_upper = qbeta(0.975, n_susceptible + 0.5, n_tested - n_susceptible + 0.5)
+    ci_lower = qbeta(0.025, n_susceptible + 0.5, n_isolates - n_susceptible + 0.5),
+    ci_upper = qbeta(0.975, n_susceptible + 0.5, n_isolates - n_susceptible + 0.5)
   )
 
 ## -------------------------------------------------------------------
@@ -92,19 +96,19 @@ observed_summary <- map_dfr(abx_cols, function(cc) {
 
 set.seed(2026)
 
-run_ppc <- function(antibiotic, group_label, n_tested, n_susceptible) {
+run_ppc <- function(antibiotic, group_label, n_isolates, n_susceptible) {
 
   if (!antibiotic %in% names(marginal_draws)) return(NULL)
   g_idx <- which(group_grid$group_label == group_label)
   if (length(g_idx) == 0) return(NULL)
 
   p_draws <- marginal_draws[[antibiotic]][g_idx, ]
-  y_rep <- rbinom(length(p_draws), size = n_tested, prob = p_draws)
+  y_rep <- rbinom(length(p_draws), size = n_isolates, prob = p_draws)
 
   tibble(
     antibiotic     = antibiotic,
     group_label    = group_label,
-    n_tested       = n_tested,
+    n_isolates       = n_isolates,
     n_susceptible  = n_susceptible,
     ppc_mean       = mean(y_rep),
     ppc_lower      = quantile(y_rep, 0.025),
@@ -118,7 +122,7 @@ run_ppc <- function(antibiotic, group_label, n_tested, n_susceptible) {
 }
 
 ppc_results <- pmap_dfr(
-  observed_summary %>% select(antibiotic, group_label, n_tested, n_susceptible),
+  observed_summary %>% select(antibiotic, group_label, n_isolates, n_susceptible),
   run_ppc
 )
 
@@ -155,26 +159,44 @@ ppc_results %>%
   arrange(ppc_p_value)
 
 ## -------------------------------------------------------------------
-## 4. Visual comparison: predicted (teal) vs observed 2024 (black)
+## 4. Visual comparison: predicted (teal) vs observed 2024 (black/red)
 ## -------------------------------------------------------------------
+# Observed points are coloured red where the posterior predictive check
+# flags miscalibration (ppc_p_value < 0.05) - i.e. the observed 2024
+# count fell outside its own 95% posterior predictive interval - and
+# black otherwise.
+
+flagged <- ppc_results %>%
+  transmute(
+    antibiotic    = str_remove(antibiotic, "_bin$"),
+    group_label,
+    miscalibrated = ppc_p_value < 0.05
+  )
 
 comparison <- observed_summary %>%
   inner_join(
     marginal_summary %>% rename(pred_mean = mean_prob, pred_lower = lower, pred_upper = upper),
     by = c("antibiotic", "group_label")
   ) %>%
-  mutate(antibiotic = str_remove(antibiotic, "_bin$"))
+  mutate(antibiotic = str_remove(antibiotic, "_bin$")) %>%
+  left_join(flagged, by = c("antibiotic", "group_label")) %>%
+  mutate(miscalibrated = replace_na(miscalibrated, FALSE))
 
 pred_vs_obs <- ggplot(comparison, aes(y = group_label)) +
   geom_pointrange(aes(x = pred_mean, xmin = pred_lower, xmax = pred_upper),
                   color = "#008080", position = position_nudge(y = 0.15), size = 0.3) +
-  geom_pointrange(aes(x = prop_susceptible, xmin = ci_lower, xmax = ci_upper),
-                  color = "black", position = position_nudge(y = -0.15), size = 0.3) +
+  geom_pointrange(aes(x = prop_susceptible, xmin = ci_lower, xmax = ci_upper, color = miscalibrated),
+                  position = position_nudge(y = -0.15), size = 0.3) +
   facet_wrap(~ antibiotic) +
+  scale_color_manual(
+    values = c(`FALSE` = "black", `TRUE` = "red"),
+    name   = "Miscalibrated\n(PPC p < 0.05)",
+    labels = c(`FALSE` = "No", `TRUE` = "Yes")
+  ) +
   labs(
     x = "P(susceptible)", y = "Patient subgroup",
-    title = "Predicted (teal, from 2023 model) vs observed 2024 (black)",
-    subtitle = "Point = mean/proportion, whiskers = 95% CrI (predicted) or Jeffreys CI (observed)"
+    title = "Predicted (teal, from 2023 model) vs observed 2024 (black/red)",
+    subtitle = "Point = mean/proportion, whiskers = 95% CrI (predicted) or Jeffreys CI (observed); red = miscalibrated"
   ) +
   xlim(0, 1) +
   theme_minimal(base_size = 9) +
