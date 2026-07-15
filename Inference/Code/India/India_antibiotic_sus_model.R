@@ -159,7 +159,7 @@ prepare_stan_data <- function(species_name, df, abx_cols, min_tested = 1) {
     # metadata, not passed to Stan - keep alongside for labelling posteriors
     meta = list(
       species     = species_name,
-      antibiotics = antibiotics = str_remove(abx_keep, "_bin$"),
+      antibiotics = str_remove(abx_keep, "_bin$"),
       covariates  = colnames(X)
     )
   )
