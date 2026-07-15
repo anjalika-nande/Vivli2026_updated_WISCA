@@ -34,7 +34,7 @@ marginal_draws <- bundle$draws             # list keyed by antibiotic: G x M_tar
 ## 1. Set reference antibiotic and non-inferiority margin
 ## -------------------------------------------------------------------
 
-reference_abx <- "Meropenem_bin"
+reference_abx <- "Meropenem"
 ni_margin_strict <- 0.125   # Based on FDA guidance for CAP non-inferiority trials
 ni_margin_relaxed <- 0.2 
 ni_threshold  <- 0.975  # posterior probability required to declare non-inferiority
