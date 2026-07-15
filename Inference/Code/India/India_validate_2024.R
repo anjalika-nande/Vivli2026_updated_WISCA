@@ -97,16 +97,17 @@ observed_summary <- map_dfr(abx_cols, function(cc) {
 set.seed(2026)
 
 run_ppc <- function(antibiotic, group_label, n_isolates, n_susceptible) {
-
-  if (!antibiotic %in% names(marginal_draws)) return(NULL)
+  
+  antibiotic_clean <- str_remove(antibiotic, "_bin$")   # marginal_draws is keyed without _bin
+  if (!antibiotic_clean %in% names(marginal_draws)) return(NULL)
   g_idx <- which(group_grid$group_label == group_label)
   if (length(g_idx) == 0) return(NULL)
-
-  p_draws <- marginal_draws[[antibiotic]][g_idx, ]
+  
+  p_draws <- marginal_draws[[antibiotic_clean]][g_idx, ]
   y_rep <- rbinom(length(p_draws), size = n_isolates, prob = p_draws)
-
+  
   tibble(
-    antibiotic     = antibiotic,
+    antibiotic     = antibiotic,   # keep original (with _bin) so joins against observed_summary still work
     group_label    = group_label,
     n_isolates       = n_isolates,
     n_susceptible  = n_susceptible,
@@ -117,7 +118,7 @@ run_ppc <- function(antibiotic, group_label, n_isolates, n_susceptible) {
     # at least as extreme as what was observed, in either direction
     ppc_p_value    = 2 * min(mean(y_rep >= n_susceptible), mean(y_rep <= n_susceptible)),
     in_95pct_interval = n_susceptible >= quantile(y_rep, 0.025) &
-                         n_susceptible <= quantile(y_rep, 0.975)
+      n_susceptible <= quantile(y_rep, 0.975)
   )
 }
 
@@ -174,11 +175,11 @@ flagged <- ppc_results %>%
   )
 
 comparison <- observed_summary %>%
+  mutate(antibiotic = str_remove(antibiotic, "_bin$")) %>%
   inner_join(
     marginal_summary %>% rename(pred_mean = mean_prob, pred_lower = lower, pred_upper = upper),
     by = c("antibiotic", "group_label")
   ) %>%
-  mutate(antibiotic = str_remove(antibiotic, "_bin$")) %>%
   left_join(flagged, by = c("antibiotic", "group_label")) %>%
   mutate(miscalibrated = replace_na(miscalibrated, FALSE))
 
