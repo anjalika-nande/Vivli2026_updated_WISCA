@@ -372,10 +372,11 @@ observed_summary_2023 <- imap_dfr(stan_data_list, function(d, species_name) {
     mutate(group_label = paste(gender, age, icu, sep = " / "))
   
   map_dfr(d$meta$antibiotics, function(ab) {
+    ab_col <- paste0(ab, "_bin")   # meta$antibiotics is the stripped label; raw data still has _bin
     df_sp %>%
-      filter(!is.na(.data[[ab]])) %>%
+      filter(!is.na(.data[[ab_col]])) %>%
       group_by(group_label) %>%
-      summarise(n_tested = n(), n_susceptible = sum(.data[[ab]]), .groups = "drop") %>%
+      summarise(n_tested = n(), n_susceptible = sum(.data[[ab_col]]), .groups = "drop") %>%
       mutate(antibiotic = ab)
   }) %>%
     mutate(species = species_name, .before = 1)
@@ -430,7 +431,7 @@ ggsave(
   height = 18
 )
 
-### Least abundant pathogen
+### One of the least abundant pathogen (Note: the names are actually not in order of number of counts so fix this sometime)
 species_name <- tail(names(fits), 1)
 post_mean_sus_whisker<-plot_species_dot_whisker(species_name)
 post_mean_sus_whisker
