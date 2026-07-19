@@ -214,3 +214,51 @@ ggsave(
   width = 20,
   height = 18
 )
+
+## -------------------------------------------------------------------
+## 5. Focused view: meropenem + non-inferiority comparator subset only
+## -------------------------------------------------------------------
+# Same predicted-vs-observed comparison, restricted to the antibiotics
+# carried forward for the non-inferiority analysis (meropenem plus its
+# carbapenem-sparing, Access/Watch-category comparators).
+
+ni_focus_antibiotics <- c(
+  "Meropenem", "Amikacin", "Ampicillin.sulbactam",
+  "Cefepime", "Gentamicin", "Piperacillin.tazobactam"
+)
+
+comparison_ni_focus <- comparison %>%
+  filter(antibiotic %in% ni_focus_antibiotics)
+
+pred_vs_obs_ni_focus <- ggplot(comparison_ni_focus, aes(y = group_label)) +
+  geom_pointrange(aes(x = pred_mean, xmin = pred_lower, xmax = pred_upper),
+                  color = "#008080", position = position_nudge(y = 0.15), size = 0.3) +
+  geom_pointrange(aes(x = prop_susceptible, xmin = ci_lower, xmax = ci_upper, color = miscalibrated),
+                  position = position_nudge(y = -0.15), size = 0.3) +
+  facet_wrap(~ antibiotic) +
+  scale_color_manual(
+    values = c(`FALSE` = "black", `TRUE` = "red"),
+    name   = "Miscalibrated\n(PPC p < 0.05)",
+    labels = c(`FALSE` = "No", `TRUE` = "Yes")
+  ) +
+  labs(
+    x = "P(susceptible)", y = "Patient subgroup",
+    title = "Predicted (teal, from 2023 model) vs observed 2024 (black/red)",
+    subtitle = "Meropenem and non-inferiority comparator subset only"
+  ) +
+  xlim(0, 1) +
+  theme_minimal(base_size = 9) +
+  theme(
+    panel.border     = element_rect(color = "grey30", fill = NA, linewidth = 0.4),
+    axis.line        = element_line(color = "grey30", linewidth = 0.4),
+    panel.grid.minor = element_blank()
+  )
+
+pred_vs_obs_ni_focus
+
+ggsave(
+  filename = file.path(output_path, "India_pred_vs_obs_2024_subset.pdf"),
+  plot = pred_vs_obs_ni_focus,
+  width = 20,
+  height = 18
+)
