@@ -204,3 +204,126 @@ ggsave(
   height = 18
 )
 
+## -------------------------------------------------------------------
+## 5. Focused view: comparator subset under both margins
+## -------------------------------------------------------------------
+# Restricted to the carbapenem-sparing, Access/Watch-category comparators
+# carried forward for the non-inferiority write-up.
+
+ni_focus_antibiotics <- c(
+  "Amikacin", "Ampicillin.sulbactam", "Cefepime",
+  "Gentamicin", "Piperacillin.tazobactam"
+)
+
+ni_results_strict_focus  <- ni_results_strict  %>% filter(comparator %in% ni_focus_antibiotics)
+ni_results_relaxed_focus <- ni_results_relaxed %>% filter(comparator %in% ni_focus_antibiotics)
+
+## -- Forest plots: focus comparators, strict then relaxed margin ---------
+
+NI_comp_strict_focus <- ggplot(ni_results_strict_focus, aes(x = mean_diff, y = group_label, color = declared_noninferior)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_vline(xintercept = ni_margin_strict, linetype = "dashed", color = "firebrick") +
+  geom_pointrange(aes(xmin = diff_lower, xmax = diff_upper), size = 0.3) +
+  facet_wrap(~ comparator) +
+  scale_color_manual(
+    values = c(`TRUE` = "blue", `FALSE` = "grey50"),
+    name = "Non-inferior",
+    labels = c(`TRUE` = "Yes", `FALSE` = "No")
+  ) +
+  labs(
+    x = "P(susceptible | Meropenem) - P(susceptible | comparator)",
+    y = "Patient subgroup",
+    title = "Non-inferiority comparison vs Meropenem: focus comparators",
+    subtitle = paste0("Dashed grey = no difference, dashed red = margin (", ni_margin_strict, ")")
+  ) +
+  theme_minimal(base_size = 9) +
+  theme(
+    panel.border     = element_rect(color = "grey30", fill = NA, linewidth = 0.4),
+    panel.grid.minor = element_blank()
+  )
+NI_comp_strict_focus
+
+ggsave(
+  filename = file.path(output_path, "Spain_NI_whisker_strict_focus.pdf"),
+  plot = NI_comp_strict_focus,
+  width = 14,
+  height = 10
+)
+
+NI_comp_relaxed_focus <- ggplot(ni_results_relaxed_focus, aes(x = mean_diff, y = group_label, color = declared_noninferior)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_vline(xintercept = ni_margin_relaxed, linetype = "dashed", color = "firebrick") +
+  geom_pointrange(aes(xmin = diff_lower, xmax = diff_upper), size = 0.3) +
+  facet_wrap(~ comparator) +
+  scale_color_manual(
+    values = c(`TRUE` = "blue", `FALSE` = "grey50"),
+    name = "Non-inferior",
+    labels = c(`TRUE` = "Yes", `FALSE` = "No")
+  ) +
+  labs(
+    x = "P(susceptible | Meropenem) - P(susceptible | comparator)",
+    y = "Patient subgroup",
+    title = "Non-inferiority comparison vs Meropenem: focus comparators",
+    subtitle = paste0("Dashed grey = no difference, dashed red = margin (", ni_margin_relaxed, ")")
+  ) +
+  theme_minimal(base_size = 9) +
+  theme(
+    panel.border     = element_rect(color = "grey30", fill = NA, linewidth = 0.4),
+    panel.grid.minor = element_blank()
+  )
+NI_comp_relaxed_focus
+
+ggsave(
+  filename = file.path(output_path, "Spain_NI_whisker_relaxed_focus.pdf"),
+  plot = NI_comp_relaxed_focus,
+  width = 14,
+  height = 10
+)
+
+## -- Heatmaps: focus comparators, strict then relaxed margin -------------
+
+NI_heatmap_strict_focus <- ggplot(ni_results_strict_focus, aes(x = group_label, y = comparator, fill = prob_noninferior)) +
+  geom_tile(color = "white", linewidth = 0.3) +
+  scale_fill_gradient2(
+    low = "grey70", mid = "blue", high = "#008080",
+    midpoint = ni_threshold, limits = c(0, 1),
+    name = paste0("P(non-inferior)\n(margin = ", ni_margin_strict, ")")
+  ) +
+  labs(
+    x = "Patient subgroup", y = "Comparator antibiotic",
+    title = "Posterior probability of non-inferiority to Meropenem: focus comparators"
+  ) +
+  theme_minimal(base_size = 10) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+NI_heatmap_strict_focus
+
+ggsave(
+  filename = file.path(output_path, "Spain_NI_heatmap_strict_focus.pdf"),
+  plot = NI_heatmap_strict_focus,
+  width = 14,
+  height = 10
+)
+
+NI_heatmap_relaxed_focus <- ggplot(ni_results_relaxed_focus, aes(x = group_label, y = comparator, fill = prob_noninferior)) +
+  geom_tile(color = "white", linewidth = 0.3) +
+  scale_fill_gradient2(
+    low = "grey70", mid = "blue", high = "#008080",
+    midpoint = ni_threshold, limits = c(0, 1),
+    name = paste0("P(non-inferior)\n(margin = ", ni_margin_relaxed, ")")
+  ) +
+  labs(
+    x = "Patient subgroup", y = "Comparator antibiotic",
+    title = "Posterior probability of non-inferiority to Meropenem: focus comparators"
+  ) +
+  theme_minimal(base_size = 10) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+NI_heatmap_relaxed_focus
+
+ggsave(
+  filename = file.path(output_path, "Spain_NI_heatmap_relaxed_focus.pdf"),
+  plot = NI_heatmap_relaxed_focus,
+  width = 14,
+  height = 10
+)
