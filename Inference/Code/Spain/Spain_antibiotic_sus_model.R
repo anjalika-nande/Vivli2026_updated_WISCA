@@ -785,3 +785,111 @@ saveRDS(
   marginal_posterior_bundle,
   file.path(output_path, "Spain_marginal_susceptibility_posterior.rds")
 )
+
+## 12. Main text subfigure: observed susceptibility heatmap (raw data)
+## -------------------------------------------------------------------
+# Species x focus-antibiotic heatmap of raw proportion susceptible,
+# computed directly from df_recoded (not model-derived). Species ordered
+# by descending abundance (most isolates at top, least at bottom).
+# Colour scale fixed at 0 = red, 1 = green, matching the convention used
+# elsewhere for main-text susceptibility figures. Species/antibiotic
+# combinations with zero tested isolates are shown as grey rather than
+# left blank.
+
+focus_antibiotics <- c(
+  "Amikacin", "Ampicillin.sulbactam", "Cefepime",
+  "Gentamicin", "Piperacillin.tazobactam", "Meropenem"
+)
+focus_antibiotics_raw <- paste0(focus_antibiotics, "_bin")
+
+species_abundance <- df_recoded %>%
+  count(species, name = "n_isolates") %>%
+  arrange(desc(n_isolates))   # most abundant first
+
+observed_heatmap_data <- map_dfr(focus_antibiotics_raw, function(ab_col) {
+  df_recoded %>%
+    filter(!is.na(.data[[ab_col]])) %>%
+    group_by(species) %>%
+    summarise(n_tested = n(), n_susceptible = sum(.data[[ab_col]]), .groups = "drop") %>%
+    mutate(antibiotic = str_remove(ab_col, "_bin$"))
+}) %>%
+  mutate(prop_susceptible = n_susceptible / n_tested) %>%
+  complete(
+    species    = species_abundance$species,
+    antibiotic = focus_antibiotics
+  ) %>%
+  mutate(
+    # rev() of a descending-abundance vector gives ascending order - the
+    # last factor level (most abundant) renders at the top of the y-axis
+    species    = factor(species, levels = rev(species_abundance$species)),
+    antibiotic = factor(antibiotic, levels = focus_antibiotics)
+  )
+
+observed_susceptibility_heatmap <- ggplot(
+  observed_heatmap_data,
+  aes(x = antibiotic, y = species, fill = prop_susceptible)
+) +
+  geom_tile(color = "white", linewidth = 0.3) +
+  scale_fill_gradient(
+    low = "red", high = "darkgreen", limits = c(0, 1),
+    name = "Proportion\nsusceptible", na.value = "white"
+  ) +
+  labs(
+    x = "Antibiotic", y = "Pathogen species"
+  ) +
+  theme_minimal(base_size = 9) +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    panel.grid  = element_blank()
+  )
+
+observed_susceptibility_heatmap
+
+ggsave(
+  filename = file.path(output_path, "Spain_observed_susceptibility_heatmap_subset.pdf"),
+  plot = observed_susceptibility_heatmap,
+  width = 8,
+  height = pmax(4, 0.25 * nrow(species_abundance)),
+  limitsize = FALSE
+)
+
+## 13. Main text subfigure: species composition bar chart
+## -------------------------------------------------------------------
+# Horizontal bar per species showing its proportion of the dataset, in the
+# same species order as the susceptibility heatmap above (most abundant at
+# top), coloured by gram stain (pink = Gram-positive, purple = Gram-negative).
+
+species_gramstain <- df_recoded %>%
+  count(species, gramstain_amr, name = "n") %>%
+  group_by(species) %>%
+  slice_max(n, n = 1, with_ties = FALSE) %>%   # dominant gram stain per species, in case of any inconsistency
+  ungroup() %>%
+  select(species, gramstain_amr)
+
+species_counts <- species_abundance %>%   # built in section 12: species, n_isolates, desc order
+  left_join(species_gramstain, by = "species") %>%
+  mutate(
+    proportion = n_isolates / sum(n_isolates),
+    species    = factor(species, levels = rev(species_abundance$species))   # matches heatmap y-order
+  )
+
+species_counts_plot <- ggplot(species_counts, aes(x = proportion, y = species, fill = gramstain_amr)) +
+  geom_col() +
+  scale_fill_manual(
+    values = c("Gram-positive" = "blue", "Gram-negative" = "red"),
+    name   = "Gram stain",
+    na.value = "grey70"
+  ) +
+  labs(x = "Proportion of isolates", y = NULL, title = "Species composition") +
+  theme_minimal(base_size = 9) +
+  theme(panel.grid.major.y = element_blank())
+
+species_counts_plot
+
+ggsave(
+  filename = file.path(output_path, "Spain_species_composition_bar_subset.pdf"),
+  plot = species_counts_plot,
+  width = 5,
+  height = pmax(4, 0.25 * nrow(species_abundance)),
+  limitsize = FALSE
+)

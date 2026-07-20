@@ -20,6 +20,7 @@
 library(dplyr)
 library(tidyr)
 library(purrr)
+library(stringr)
 library(ggplot2)
 
 input_path_model <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/Inference/Outputs/Spain/Antibiotic_susceptibility"
@@ -285,13 +286,13 @@ ggsave(
 NI_heatmap_strict_focus <- ggplot(ni_results_strict_focus, aes(x = group_label, y = comparator, fill = prob_noninferior)) +
   geom_tile(color = "white", linewidth = 0.3) +
   scale_fill_gradient2(
-    low = "grey70", mid = "blue", high = "#008080",
+    low = "white", mid = "blue", high = "#008080",
     midpoint = ni_threshold, limits = c(0, 1),
     name = paste0("P(non-inferior)\n(margin = ", ni_margin_strict, ")")
   ) +
   labs(
     x = "Patient subgroup", y = "Comparator antibiotic",
-    title = "Posterior probability of non-inferiority to Meropenem: focus comparators"
+    title = "Posterior probability of non-inferiority to Meropenem"
   ) +
   theme_minimal(base_size = 10) +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
@@ -308,7 +309,7 @@ ggsave(
 NI_heatmap_relaxed_focus <- ggplot(ni_results_relaxed_focus, aes(x = group_label, y = comparator, fill = prob_noninferior)) +
   geom_tile(color = "white", linewidth = 0.3) +
   scale_fill_gradient2(
-    low = "grey70", mid = "blue", high = "#008080",
+    low = "white", mid = "blue", high = "#008080",
     midpoint = ni_threshold, limits = c(0, 1),
     name = paste0("P(non-inferior)\n(margin = ", ni_margin_relaxed, ")")
   ) +
