@@ -203,3 +203,129 @@ ggsave(
   width = 20,
   height = 18
 )
+## -------------------------------------------------------------------
+## 6. Joint "either-antibiotic" coverage vs Meropenem
+## -------------------------------------------------------------------
+# Defines coverage by a two-drug combination as an isolate being flagged
+# susceptible if it is susceptible to EITHER of the two antibiotics (an
+# OR/union event), then compares that combined probability against
+# Meropenem using the same non-inferiority machinery as above.
+#
+# Two important, separate caveats:
+# 1. (Clinical) This can only reflect susceptibility to each antibiotic
+#    INDIVIDUALLY, as tested. It cannot capture true synergy - isolates
+#    resistant to both drugs individually but susceptible when given
+#    together as combination therapy - since that isn't measurable from
+#    single-antibiotic susceptibility testing. This will tend to
+#    UNDERESTIMATE true combination coverage.
+# 2. (Statistical) The combined probability below is
+#    P(A or B) = 1 - (1 - P(A)) * (1 - P(B)), computed using the marginal
+#    (pathogen-integrated) draws for A and B at the SAME shared draw
+#    index m. This correctly reflects between-draw correlation induced by
+#    shared pathogen composition and species-level draws, but assumes A
+#    and B are conditionally independent WITHIN a single isolate of a
+#    given species/draw - it does not use the residual isolate-level
+#    correlation (Omega) between A and B from the original per-species
+#    multivariate probit model. An exact correlation-aware version would
+#    require the per-species Omega and linear predictor draws which were not saved currently due to size and would require re-running the inference again
+#    This can be added as an extension at the time of the presentation for example.
+
+combination_pairs <- list(
+  "Amikacin + Piperacillin.tazobactam"   = c("Amikacin", "Piperacillin.tazobactam"),
+  "Gentamicin + Piperacillin.tazobactam" = c("Gentamicin", "Piperacillin.tazobactam")
+)
+
+combine_or <- function(abx_A, abx_B) {
+  pA <- marginal_draws[[abx_A]]   # G x M
+  pB <- marginal_draws[[abx_B]]   # G x M
+  M <- min(ncol(pA), ncol(pB))
+  1 - (1 - pA[, 1:M, drop = FALSE]) * (1 - pB[, 1:M, drop = FALSE])   # G x M
+}
+
+run_ni_check_combo <- function(combo_name, ni_margin) {
+  
+  abx_pair    <- combination_pairs[[combo_name]]
+  combo_draws <- combine_or(abx_pair[1], abx_pair[2])          # G x M
+  M <- min(ncol(ref_draws), ncol(combo_draws))
+  
+  diff <- ref_draws[, 1:M, drop = FALSE] - combo_draws[, 1:M, drop = FALSE]
+  
+  tibble(
+    comparator          = combo_name,
+    group_label         = group_grid$group_label,
+    mean_diff           = rowMeans(diff),
+    diff_lower          = apply(diff, 1, quantile, 0.025),
+    diff_upper          = apply(diff, 1, quantile, 0.975),
+    prob_noninferior     = rowMeans(diff <= ni_margin),
+    prob_comp_better     = rowMeans(diff <= 0),
+    declared_noninferior = prob_noninferior >= ni_threshold
+  )
+}
+
+ni_results_combo_strict <- map_dfr(names(combination_pairs), run_ni_check_combo, ni_margin = ni_margin_strict)
+print(ni_results_combo_strict)
+
+ni_results_combo_relaxed <- map_dfr(names(combination_pairs), run_ni_check_combo, ni_margin = ni_margin_relaxed)
+print(ni_results_combo_relaxed)
+
+## -- Forest plots: combination pairs, strict then relaxed margin ---------
+
+NI_comp_combo_strict <- ggplot(ni_results_combo_strict, aes(x = mean_diff, y = group_label, color = declared_noninferior)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_vline(xintercept = ni_margin_strict, linetype = "dashed", color = "firebrick") +
+  geom_pointrange(aes(xmin = diff_lower, xmax = diff_upper), size = 0.3) +
+  facet_wrap(~ comparator) +
+  scale_color_manual(
+    values = c(`TRUE` = "blue", `FALSE` = "grey50"),
+    name = "Non-inferior",
+    labels = c(`TRUE` = "Yes", `FALSE` = "No")
+  ) +
+  labs(
+    x = "P(susceptible | Meropenem) - P(susceptible | combination)",
+    y = "Patient subgroup",
+    title = "Non-inferiority comparison vs Meropenem: two-drug combinations",
+    subtitle = paste0("Dashed grey = no difference, dashed red = margin (", ni_margin_strict, ")")
+  ) +
+  theme_minimal(base_size = 9) +
+  theme(
+    panel.border     = element_rect(color = "grey30", fill = NA, linewidth = 0.4),
+    panel.grid.minor = element_blank()
+  )
+NI_comp_combo_strict
+
+ggsave(
+  filename = file.path(output_path, "Brazil_NI_whisker_strict_combo.pdf"),
+  plot = NI_comp_combo_strict,
+  width = 12,
+  height = 8
+)
+
+NI_comp_combo_relaxed <- ggplot(ni_results_combo_relaxed, aes(x = mean_diff, y = group_label, color = declared_noninferior)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_vline(xintercept = ni_margin_relaxed, linetype = "dashed", color = "firebrick") +
+  geom_pointrange(aes(xmin = diff_lower, xmax = diff_upper), size = 0.3) +
+  facet_wrap(~ comparator) +
+  scale_color_manual(
+    values = c(`TRUE` = "blue", `FALSE` = "grey50"),
+    name = "Non-inferior",
+    labels = c(`TRUE` = "Yes", `FALSE` = "No")
+  ) +
+  labs(
+    x = "P(susceptible | Meropenem) - P(susceptible | combination)",
+    y = "Patient subgroup",
+    title = "Non-inferiority comparison vs Meropenem: two-drug combinations",
+    subtitle = paste0("Dashed grey = no difference, dashed red = margin (", ni_margin_relaxed, ")")
+  ) +
+  theme_minimal(base_size = 9) +
+  theme(
+    panel.border     = element_rect(color = "grey30", fill = NA, linewidth = 0.4),
+    panel.grid.minor = element_blank()
+  )
+NI_comp_combo_relaxed
+
+ggsave(
+  filename = file.path(output_path, "Brazil_NI_whisker_relaxed_combo.pdf"),
+  plot = NI_comp_combo_relaxed,
+  width = 12,
+  height = 8
+)
