@@ -8,3 +8,6 @@ Analysis files and code are divided into the following folders: <br>
 1. DataProcessing - contains all the code used for data cleaning along with corresponding input and output files. See folder README for details on the file structure.
 2. Inference - contains all the code used for inferring pathogen frequencies, antibiotic susceptibility, and non-inferiority analysis. See folder README for details on the file structure.
 3. CompiledResults - contains the Supplemental Materials file accompanying the main Vivli 2026 submission.
+
+## Acknowledgements
+These results are based on research using data from Pfizer, obtained through https://amr.vivli.org
