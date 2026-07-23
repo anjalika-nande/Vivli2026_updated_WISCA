@@ -7,7 +7,7 @@ This folder contains all the files used to clean and explore the raw ATLAS data,
 raw_ATLAS_data_process_script.R
 │
 ├── Input: raw ATLAS data
-│   └── Raw ATLAS data are not included in this repository because of file size
+│   └── Raw ATLAS data are not included in this repository
 │
 ├── Basic cleaning and exploration
 │   └── Performs initial data cleaning and exploratory checks
