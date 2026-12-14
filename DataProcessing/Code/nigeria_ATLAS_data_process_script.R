@@ -273,7 +273,7 @@ heat_df_sus <- df_nigeria_2023 %>%
   group_by(species, antibiotic) %>%
   summarise(
     n_tested = sum(!is.na(sir)),
-    n_susceptible = sum(sir == "S", na.rm = TRUE),
+    n_susceptible = sum(sir %in% c("S", "I"), na.rm = TRUE),
     .groups = "drop"
   ) %>%
   mutate(

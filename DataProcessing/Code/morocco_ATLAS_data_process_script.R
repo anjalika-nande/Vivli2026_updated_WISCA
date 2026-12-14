@@ -293,7 +293,7 @@ heat_df_sus <- df_morocco_2023 %>%
   group_by(species, antibiotic) %>%
   summarise(
     n_tested = sum(!is.na(sir)),
-    n_susceptible = sum(sir == "S", na.rm = TRUE),
+    n_susceptible = sum(sir %in% c("S", "I"), na.rm = TRUE),
     .groups = "drop"
   ) %>%
   mutate(
@@ -353,7 +353,7 @@ ggsave("species_antibiotics_EUCAST_sus_morocco_2023.png", plot = heat_prop_sus, 
 
 # 4. Clean file and add information about intrinsic resistance
 ## At this stage keep all pathogens but with gram stain info since we might have to lump drop them differently in later iterations
-## Drop all antibiotics with NAs for EUCAST for all isolates and binarise entries. 1 for susceptible, 0 otherwise. NAs are kept as NAs
+## Drop all antibiotics with NAs for EUCAST for all isolates and binarise entries. 1 for susceptible or intermediate (S or I), 0 for resistant (R). NAs are kept as NAs
 ## Information about intrinsic resistance is added here since the AMR package didn't do it for some reason! (check why when time in the future)
 
 sir_cols_keep <- df_morocco_2023 %>%
@@ -396,7 +396,7 @@ df_morocco_2023_clean <- df_morocco_2023 %>%
       ends_with("_bin"),
       ~ case_when(
         is.na(.) ~ NA_integer_,
-        . == "S" ~ 1L,
+        . %in% c("S", "I") ~ 1L,
         TRUE ~ 0L
       )
     )
@@ -577,7 +577,7 @@ heat_df_sus <- df_morocco_2024 %>%
   group_by(species, antibiotic) %>%
   summarise(
     n_tested = sum(!is.na(sir)),
-    n_susceptible = sum(sir == "S", na.rm = TRUE),
+    n_susceptible = sum(sir %in% c("S", "I"), na.rm = TRUE),
     .groups = "drop"
   ) %>%
   mutate(
@@ -637,7 +637,7 @@ ggsave("species_antibiotics_EUCAST_sus_morocco_2024.png", plot = heat_prop_sus, 
 
 ## Clean file and add information about intrinsic resistance
 ## At this stage keep all pathogens but with gram stain info since we might have to lump drop them differently in later iterations
-## Drop all antibiotics with NAs for EUCAST for all isolates and binarise entries. 1 for susceptible, 0 otherwise. NAs are kept as NAs
+## Drop all antibiotics with NAs for EUCAST for all isolates and binarise entries. 1 for susceptible or intermediate (S or I), 0 for resistant (R). NAs are kept as NAs
 ## Information about intrinsic resistance is added here since the AMR package didn't do it for some reason! (check why when time in the future)
 
 sir_cols_keep <- df_morocco_2024 %>%
@@ -680,7 +680,7 @@ df_morocco_2024_clean <- df_morocco_2024 %>%
       ends_with("_bin"),
       ~ case_when(
         is.na(.) ~ NA_integer_,
-        . == "S" ~ 1L,
+        . %in% c("S", "I") ~ 1L,
         TRUE ~ 0L
       )
     )
