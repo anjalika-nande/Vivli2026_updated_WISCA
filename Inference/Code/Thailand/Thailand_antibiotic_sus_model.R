@@ -307,7 +307,10 @@ predict_group_probs <- function(fit, meta, group_grid) {
     
     lin_pred <- X_grid %*% t(beta_d)                     # groups x draws
     lin_pred <- sweep(lin_pred, 2, alpha_draws[, d], "+")
-    p <- pnorm(lin_pred)                                  # groups x draws, P(susceptible)
+    # Model-implied P(susceptible) for a group: Z = mu + eps with
+    # eps ~ N(0, 1) marginally, and Y ~ Bernoulli(Phi(Z)), so
+    # P(Y = 1 | mu) = E[Phi(mu + eps)] = Phi(mu / sqrt(2)).
+    p <- pnorm(lin_pred / sqrt(2))                        # groups x draws, P(susceptible)
     
     tibble(
       antibiotic  = meta$antibiotics[d],
@@ -641,9 +644,21 @@ for (g in 1:G) {
   }
 }
 
-# Raw (unsummarised) posterior draws of P(susceptible | group, antibiotic)
-# per species - groups x draws matrix per antibiotic, keyed by species
-predict_group_draws <- function(fit, meta, group_grid) {
+# Raw (unsummarised) posterior draws of the group-level linear predictor
+# mu = alpha + x_g beta per species - groups x draws matrix per antibiotic,
+# keyed by species. These are kept (rather than only P(susceptible)) so the
+# joint, correlation-aware combination coverage can be computed downstream.
+#
+# Model-implied probabilities for a patient group (x_g fixed):
+#   Z = mu + eps, eps ~ N(0, Omega), Y_d ~ Bernoulli(Phi(Z_d)).
+# Writing Bernoulli(Phi(Z_d)) as 1[Z_d + u_d > 0] with u_d ~ N(0, 1)
+# independent of eps, the effective latent W = mu + eps + u has
+# Var(W_d) = 2 and Cov(W_a, W_b) = Omega[a, b], so
+#   P(S to d)            = Phi(mu_d / sqrt(2))
+#   P(R to a AND R to b) = Phi2(-mu_a / sqrt(2), -mu_b / sqrt(2); rho = Omega[a, b] / 2)
+# The single-drug marginals below use the first expression; the
+# combination analysis (non-inferiority script) uses the second.
+predict_group_linpred <- function(fit, meta, group_grid) {
   D <- length(meta$antibiotics)
   covariate_cols <- meta$covariates
   X_grid <- as.matrix(group_grid[, covariate_cols])
@@ -656,13 +671,33 @@ predict_group_draws <- function(fit, meta, group_grid) {
     )
     lin_pred <- X_grid %*% t(beta_d)
     lin_pred <- sweep(lin_pred, 2, alpha_draws[, d], "+")
-    out[[meta$antibiotics[d]]] <- pnorm(lin_pred)   # groups x draws
+    out[[meta$antibiotics[d]]] <- unname(lin_pred)   # groups x draws (mu)
   }
   out
 }
 
-species_draws <- imap(fits, function(fit, nm) {
-  predict_group_draws(fit, stan_data_list[[nm]]$meta, group_grid)
+species_linpred <- imap(fits, function(fit, nm) {
+  predict_group_linpred(fit, stan_data_list[[nm]]$meta, group_grid)
+})
+
+# P(susceptible) per species/antibiotic/group/draw, model-consistent scale
+species_draws <- map(species_linpred, function(abx_list) {
+  map(abx_list, function(mu) pnorm(mu / sqrt(2)))
+})
+
+# Omega draws per species, as an M_species x D x D array (antibiotic order
+# = meta$antibiotics). Draw order matches the alpha/beta draws above, since
+# all come from the same fit$draws() call ordering (chains x iterations).
+species_omega <- imap(fits, function(fit, nm) {
+  abx <- stan_data_list[[nm]]$meta$antibiotics
+  D <- length(abx)
+  om <- as_draws_matrix(fit$draws("Omega"))       # M_species x D^2
+  arr <- array(NA_real_, dim = c(nrow(om), D, D),
+               dimnames = list(NULL, abx, abx))
+  for (i in 1:D) for (j in 1:D) {
+    arr[, i, j] <- om[, paste0("Omega[", i, ",", j, "]")]
+  }
+  arr
 })
 
 # Fix resampling indices ONCE, shared across all antibiotics for matched draws
@@ -723,6 +758,22 @@ combine_results <- compact(combine_results)   # drop antibiotics with no coverin
 
 marginal_susceptibility <- map_dfr(combine_results, "summary")
 marginal_draws <- map(combine_results, "draws")   # list of G x M_target matrices, keyed by antibiotic
+
+## Joint (correlation-aware) posterior, aligned draw-for-draw with
+## marginal_draws: column m everywhere uses theta draw idx_freq[m] and,
+## for species sp, susceptibility-model draw species_idx_map[[sp]][m].
+## Used by the non-inferiority script for combination coverage.
+theta_target <- theta_arr[idx_freq, , , drop = FALSE]   # M_target x G x K
+dimnames(theta_target) <- list(NULL, group_grid$group_label, species_order)
+
+joint_species <- imap(species_linpred, function(mu_list, sp) {
+  idx_sp <- species_idx_map[[sp]]
+  list(
+    antibiotics = names(mu_list),
+    mu    = map(mu_list, function(mu) mu[, idx_sp, drop = FALSE]),   # G x M_target per abx
+    Omega = species_omega[[sp]][idx_sp, , , drop = FALSE]           # M_target x D x D
+  )
+})
 
 ## Heatmap: marginal P(susceptible | antibiotic) across pathogens, by group
 marginal_sus_heatmap <- ggplot(marginal_susceptibility, aes(x = group_label, y = antibiotic, fill = mean_prob)) +
@@ -785,3 +836,23 @@ saveRDS(
   marginal_posterior_bundle,
   file.path(output_path, "Thailand_marginal_susceptibility_posterior.rds")
 )
+
+## Joint posterior bundle for the combination non-inferiority analysis.
+## Holds per-species linear predictors (mu) and Omega draws plus the
+## matching theta draws, so P(A or B) can be computed per species with the
+## fitted A-B correlation and only then pooled over the pathogen mix.
+joint_posterior_bundle <- list(
+  species        = joint_species,         # list keyed by species: antibiotics, mu (G x M_target per abx), Omega (M_target x D x D)
+  theta          = theta_target,          # M_target x G x K, K in species_order
+  group_grid     = group_grid,
+  species_order  = species_order,
+  M_target       = M_target,
+  prob_scale     = "P(S) = Phi(mu / sqrt(2)); P(R to a & b) = Phi2(-mu_a/sqrt(2), -mu_b/sqrt(2); Omega[a,b]/2)",
+  created        = Sys.time()
+)
+
+saveRDS(
+  joint_posterior_bundle,
+  file.path(output_path, "Thailand_joint_susceptibility_posterior.rds")
+)
+

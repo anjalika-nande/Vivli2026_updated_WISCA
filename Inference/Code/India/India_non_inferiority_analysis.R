@@ -20,7 +20,9 @@
 library(dplyr)
 library(tidyr)
 library(purrr)
+library(stringr)
 library(ggplot2)
+library(pbivnorm)   # vectorised bivariate normal CDF, for correlation-aware combinations
 
 input_path_model <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/Inference/Outputs/India/Antibiotic_susceptibility"
 output_path <- "/Users/anjalikanande/Work_Oxford/Vivli2026_updated_WISCA/Inference/Outputs/India/Antibiotic_susceptibility"
@@ -219,29 +221,101 @@ ggsave(
 #    together as combination therapy - since that isn't measurable from
 #    single-antibiotic susceptibility testing. This will tend to
 #    UNDERESTIMATE true combination coverage.
-# 2. (Statistical) The combined probability below is
-#    P(A or B) = 1 - (1 - P(A)) * (1 - P(B)), computed using the marginal
-#    (pathogen-integrated) draws for A and B at the SAME shared draw
-#    index m. This correctly reflects between-draw correlation induced by
-#    shared pathogen composition and species-level draws, but assumes A
-#    and B are conditionally independent WITHIN a single isolate of a
-#    given species/draw - it does not use the residual isolate-level
-#    correlation (Omega) between A and B from the original per-species
-#    multivariate probit model. An exact correlation-aware version would
-#    require the per-species Omega and linear predictor draws which were not saved currently due to size and would require re-running the inference again
-#    This can be added as an extension at the time of the presentation for example.
+# 2. (Statistical) Coverage is computed per species, per patient group and
+#    per posterior draw using the full fitted A-B correlation from that
+#    species' multivariate probit model, and only then pooled over the
+#    pathogen mix:
+#
+#      P(A or B | g, m) = sum_k theta[m, g, k] * P(A or B | species k, g, m)
+#
+#    Within species k (see section 10 of the susceptibility model script),
+#      P(A or B | k) = 1 - P(R to A and R to B | k)
+#                    = 1 - Phi2(-mu_A / sqrt(2), -mu_B / sqrt(2); rho = Omega[A, B] / 2)
+#    where mu = alpha + x_g beta and Omega is that species' residual
+#    correlation matrix. This replaces the earlier approximation
+#    1 - (1 - P(A)) * (1 - P(B)) on pathogen-pooled marginals, which
+#    ignored both the within-species correlation (Omega) and the
+#    between-species correlation induced by pooling (a species resistant
+#    to both drugs).
+#    Species with only one of the two drugs fitted contribute P(S) to that
+#    drug alone (the other is treated as resistant); species with neither
+#    contribute 0 - the same conservative rule as for single-drug marginals.
+#    Column m of the combination draws is aligned with column m of the
+#    Meropenem marginal draws (same theta and species-level draws).
+
+joint <- readRDS(file.path(input_path_model, "India_joint_susceptibility_posterior.rds"))
+stopifnot(identical(joint$group_grid$group_label, group_grid$group_label))
+
+# Pathogen-pooled P(susceptible) for a single drug, rebuilt from the joint
+# bundle - used only to check alignment with the marginal bundle
+marginal_from_joint <- function(abx) {
+  G <- nrow(group_grid)
+  out <- matrix(0, nrow = G, ncol = joint$M_target)
+  for (k in seq_along(joint$species_order)) {
+    s <- joint$species[[joint$species_order[k]]]
+    if (is.null(s) || !(abx %in% s$antibiotics)) next
+    out <- out + t(joint$theta[, , k]) * pnorm(s$mu[[abx]] / sqrt(2))
+  }
+  out
+}
+
+# Alignment check: the joint bundle must reproduce the saved marginal draws
+# for the reference drug exactly (same theta and species draw indices)
+stopifnot(max(abs(marginal_from_joint(reference_abx) - ref_draws)) < 1e-8)
+
+combine_or <- function(abx_A, abx_B) {
+  G <- nrow(group_grid)
+  M <- joint$M_target
+  out <- matrix(0, nrow = G, ncol = M)
+  
+  for (k in seq_along(joint$species_order)) {
+    s <- joint$species[[joint$species_order[k]]]
+    if (is.null(s)) next
+    has_A <- abx_A %in% s$antibiotics
+    has_B <- abx_B %in% s$antibiotics
+    if (!has_A && !has_B) next
+    
+    if (has_A && has_B) {
+      mu_A <- s$mu[[abx_A]]                                  # G x M
+      mu_B <- s$mu[[abx_B]]                                  # G x M
+      rho  <- matrix(s$Omega[, abx_A, abx_B] / 2,            # one value per draw,
+                     nrow = G, ncol = M, byrow = TRUE)       # repeated across groups
+      p_RR <- pbivnorm(as.vector(-mu_A / sqrt(2)),
+                       as.vector(-mu_B / sqrt(2)),
+                       as.vector(rho))                       # P(R to A and R to B)
+      p_or <- 1 - matrix(p_RR, nrow = G, ncol = M)
+    } else {
+      mu   <- if (has_A) s$mu[[abx_A]] else s$mu[[abx_B]]
+      p_or <- pnorm(mu / sqrt(2))
+    }
+    
+    out <- out + t(joint$theta[, , k]) * p_or                # theta: M x G -> G x M
+  }
+  rownames(out) <- group_grid$group_label
+  out
+}
 
 combination_pairs <- list(
   "Amikacin + Piperacillin.tazobactam"   = c("Amikacin", "Piperacillin.tazobactam"),
   "Gentamicin + Piperacillin.tazobactam" = c("Gentamicin", "Piperacillin.tazobactam")
 )
 
-combine_or <- function(abx_A, abx_B) {
-  pA <- marginal_draws[[abx_A]]   # G x M
-  pB <- marginal_draws[[abx_B]]   # G x M
-  M <- min(ncol(pA), ncol(pB))
-  1 - (1 - pA[, 1:M, drop = FALSE]) * (1 - pB[, 1:M, drop = FALSE])   # G x M
-}
+# For reference only: how far the old independence-on-pooled-marginals
+# approximation is from the correlation-aware result (posterior mean
+# difference, correlation-aware minus old). Not used for any decision.
+combo_vs_independence <- imap_dfr(combination_pairs, function(abx_pair, combo_name) {
+  pA <- marginal_draws[[abx_pair[1]]]
+  pB <- marginal_draws[[abx_pair[2]]]
+  old_approx <- 1 - (1 - pA) * (1 - pB)
+  tibble(
+    combination      = combo_name,
+    group_label      = group_grid$group_label,
+    mean_joint       = rowMeans(combine_or(abx_pair[1], abx_pair[2])),
+    mean_independent = rowMeans(old_approx),
+    difference       = mean_joint - mean_independent
+  )
+})
+print(combo_vs_independence)
 
 run_ni_check_combo <- function(combo_name, ni_margin) {
   
