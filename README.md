@@ -11,3 +11,9 @@ Analysis files and code are divided into the following folders: <br>
 
 ## Acknowledgements
 These results are based on research using data from Pfizer, obtained through https://amr.vivli.org
+
+## Important updates as of December 14th 2026
+The results provided in the repository and associated write ups follow the methodology used for the Vivli project. However, the analysis code has been minorly tweaked since
+then but results have not been updated so re-run the analysis accordingly. Things changed: <br>
+1. AST intermediate (I) results are grouped with susceptible (S) instead of resistant (R) as before.
+2. Non-inferiority for combination therapy uses the full joint posterior rather than just the marginal posteriors.
